@@ -19,6 +19,12 @@
           "value": "frame-ancestors 'none'; base-uri 'self'; object-src 'none';"
         }
       ]
+    },
+    {
+      "source": "/api/auth/(.*)",
+      "headers": [
+        { "key": "Cache-Control", "value": "no-store" }
+      ]
     }
   ]
 }

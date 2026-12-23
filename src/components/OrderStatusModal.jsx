@@ -14,9 +14,11 @@ const BURST_ANGLES = [
   { x: 80, y: -150, rot: -18 },
 ];
 
-export default function OrderStatusModal({ orderSummary, cart, onClose, onResetOrder }) {
+export default function OrderStatusModal({ orderSummary, cart, user, onClose, onResetOrder }) {
   const prefersReduced = useReducedMotion();
-  const [customerName, setCustomerName] = useState('Aarav');
+  const [customerName, setCustomerName] = useState(
+    orderSummary?.customerName || user?.name || 'Aarav'
+  );
   const [confirmed, setConfirmed] = useState(false);
   const [activeStep, setActiveStep] = useState(2); // 1, 2, 3
 

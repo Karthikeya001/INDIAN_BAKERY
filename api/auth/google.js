@@ -1,0 +1,66 @@
+import { OAuth2Client } from 'google-auth-library';
+import { buildSessionCookie, signSession } from '../_session.js';
+
+export default async function handler(req, res) {
+  if (req.method !== 'POST') {
+    res.setHeader('Allow', 'POST');
+    return res.status(405).json({ error: 'Method not allowed' });
+  }
+
+  const clientId = process.env.GOOGLE_CLIENT_ID;
+  if (!clientId) {
+    return res.status(500).json({ error: 'Google sign-in is not configured on the server.' });
+  }
+
+  let credential = null;
+  try {
+    const body = typeof req.body === 'string' ? JSON.parse(req.body) : req.body;
+    credential = body?.credential;
+  } catch {
+    return res.status(400).json({ error: 'Invalid request body' });
+  }
+
+  if (!credential || typeof credential !== 'string' || credential.length > 4096) {
+    return res.status(400).json({ error: 'Missing or invalid Google credential' });
+  }
+
+  try {
+    const client = new OAuth2Client(clientId);
+    const ticket = await client.verifyIdToken({
+      idToken: credential,
+      audience: clientId,
+    });
+    const payload = ticket.getPayload();
+
+    if (!payload || !payload.sub || !payload.email || payload.email_verified !== true) {
+      return res.status(401).json({ error: 'Google account could not be verified' });
+    }
+
+    const ownerEmail = (process.env.OWNER_EMAIL || '').trim().toLowerCase();
+    const isOwner = Boolean(ownerEmail && payload.email.toLowerCase() === ownerEmail);
+
+    const safeUser = {
+      sub: String(payload.sub),
+      name: String(payload.name || payload.given_name || 'Guest').slice(0, 80),
+      givenName: String(payload.given_name || payload.name || 'Guest').slice(0, 40),
+      email: String(payload.email).toLowerCase().slice(0, 120),
+      picture: typeof payload.picture === 'string' ? payload.picture.slice(0, 400) : '',
+      isOwner,
+    };
+
+    const token = signSession(safeUser);
+    res.setHeader('Set-Cookie', buildSessionCookie(token));
+    res.setHeader('Cache-Control', 'no-store');
+    return res.status(200).json({
+      user: {
+        name: safeUser.name,
+        givenName: safeUser.givenName,
+        email: safeUser.email,
+        picture: safeUser.picture,
+        isOwner: safeUser.isOwner,
+      },
+    });
+  } catch {
+    return res.status(401).json({ error: 'Sign-in verification failed' });
+  }
+}

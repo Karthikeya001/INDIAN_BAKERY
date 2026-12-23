@@ -34,6 +34,7 @@ import OrderStatusModal from './components/OrderStatusModal';
 import CustomMenuModal from './components/CustomMenuModal';
 import RollingNumber from './components/RollingNumber';
 import VegMark from './components/VegMark';
+import GoogleOneTap from './components/GoogleOneTap';
 
 const THEMES = [
   { id: 'bakers', label: 'Indian Bakers' },
@@ -105,6 +106,19 @@ export default function App() {
   const [addedToast, setAddedToast] = useState(null);
   const [orderSummary, setOrderSummary] = useState(null);
   const [flyingItem, setFlyingItem] = useState(null);
+  const [user, setUser] = useState(null);
+
+  // Restore server-verified HttpOnly session on load (never trusts localStorage)
+  useEffect(() => {
+    fetch('/api/auth/me', { credentials: 'include' })
+      .then((res) => (res.ok ? res.json() : { user: null }))
+      .then((data) => {
+        if (data?.user) setUser(data.user);
+      })
+      .catch(() => {
+        // Ignore offline/local static preview where /api/auth/me isn't running
+      });
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -395,8 +409,14 @@ export default function App() {
             })}
           </nav>
 
-          {/* Right Actions: Replay Intro + Tray */}
+          {/* Right Actions: Google One Tap + Replay Intro + Tray */}
           <div className="flex shrink-0 items-center gap-2">
+            <GoogleOneTap
+              user={user}
+              onAuthChange={setUser}
+              promptEnabled={!showEntrance && !loading}
+            />
+
             {!prefersReduced && (
               <motion.button
                 whileTap={PRESS_TAP}
@@ -988,6 +1008,7 @@ export default function App() {
           <BundleBuilderModal
             products={menuProducts}
             cart={cart}
+            user={user}
             storeStatus={storeStatus}
             onUpdateQty={handleUpdateQty}
             onAddProduct={(item) => handleAddToCart(item)}
@@ -1007,6 +1028,7 @@ export default function App() {
           <OrderStatusModal
             orderSummary={orderSummary}
             cart={cart}
+            user={user}
             onClose={() => setOrderModalOpen(false)}
             onResetOrder={() => {
               setCart([]);

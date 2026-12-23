@@ -18,6 +18,7 @@ const ORDER_MODES = ['Dine-In', 'Counter Pickup', '5km Delivery'];
 export default function BundleBuilderModal({
   products,
   cart,
+  user,
   storeStatus,
   onUpdateQty,
   onAddProduct,
@@ -29,8 +30,8 @@ export default function BundleBuilderModal({
   const [discountPct, setDiscountPct] = useState(0);
   const [orderMode, setOrderMode] = useState('Counter Pickup');
 
-  // Required customer details for WhatsApp order (per new prompts.pdf)
-  const [customerName, setCustomerName] = useState('');
+  // Required customer details for WhatsApp order (auto-filled if signed in via Google One Tap)
+  const [customerName, setCustomerName] = useState(user?.name || '');
   const [tableNumber, setTableNumber] = useState('');
   const [deliveryAddress, setDeliveryAddress] = useState('');
   const [orderNote, setOrderNote] = useState('');
