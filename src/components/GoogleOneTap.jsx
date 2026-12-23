@@ -134,7 +134,15 @@ export default function GoogleOneTap({ user, onAuthChange, promptEnabled = true 
               className="absolute -right-0.5 -bottom-0.5 h-2.5 w-2.5 rounded-full bg-emerald-500 ring-2 ring-[var(--canvas)]"
             />
           </span>
-          <span className="max-w-[85px] truncate sm:max-w-[120px]">
+          <div className="hidden text-left sm:block">
+            <span className="block max-w-[115px] truncate leading-tight">
+              {user.givenName || user.name}
+            </span>
+            <span className="block max-w-[115px] truncate text-[10px] font-medium text-[var(--ink-muted)] leading-tight">
+              {user.email}
+            </span>
+          </div>
+          <span className="max-w-[78px] truncate sm:hidden">
             {user.givenName || user.name}
           </span>
           <CheckCircle2 className="hidden h-3.5 w-3.5 shrink-0 text-emerald-600 sm:block" />
@@ -171,7 +179,7 @@ export default function GoogleOneTap({ user, onAuthChange, promptEnabled = true 
   }
 
   return (
-    <div className="relative flex items-center gap-1.5">
+    <div className="relative flex items-center gap-1.5 px-1">
       <div
         ref={buttonRef}
         className={`flex items-center ${signingIn ? 'pointer-events-none opacity-60' : ''}`}

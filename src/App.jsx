@@ -491,6 +491,36 @@ export default function App() {
           style={{ scaleX: scrollYProgress, transformOrigin: '0% 50%' }}
           className="h-[2px] w-full bg-gradient-to-r from-[#A8864A] via-[#F2B400] to-[#A8864A]"
         />
+
+        {/* Clear Signed-In Google Account Strip (shows exact email on mobile & desktop) */}
+        {user && (
+          <div className="border-t border-emerald-600/20 bg-emerald-500/12 px-3 py-1.5 text-[11px] font-bold text-[var(--ink)] sm:px-4">
+            <div className="mx-auto flex max-w-[1200px] items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" />
+                <span className="truncate">
+                  Signed in: <span className="font-extrabold">{user.name}</span> ({user.email})
+                </span>
+              </div>
+              <button
+                onClick={async () => {
+                  try {
+                    await fetch('/api/auth/logout', { method: 'POST', credentials: 'include' });
+                  } catch {
+                    // ignore
+                  }
+                  if (window.google?.accounts?.id) {
+                    window.google.accounts.id.disableAutoSelect();
+                  }
+                  setUser(null);
+                }}
+                className="shrink-0 font-extrabold text-emerald-700 underline dark:text-emerald-300"
+              >
+                Switch / Out
+              </button>
+            </div>
+          </div>
+        )}
       </header>
 
       {/* Main Content */}

@@ -7,15 +7,22 @@ export default async function handler(req, res) {
   }
 
   res.setHeader('Cache-Control', 'no-store');
+  const authConfigured = Boolean(
+    process.env.GOOGLE_CLIENT_ID &&
+      process.env.SESSION_SECRET &&
+      process.env.SESSION_SECRET.length >= 16
+  );
+
   const cookies = parseCookies(req.headers?.cookie || '');
   const token = cookies[SESSION_COOKIE_NAME];
   const session = verifySession(token);
 
   if (!session) {
-    return res.status(200).json({ user: null });
+    return res.status(200).json({ user: null, authConfigured });
   }
 
   return res.status(200).json({
+    authConfigured,
     user: {
       name: session.name,
       givenName: session.givenName,

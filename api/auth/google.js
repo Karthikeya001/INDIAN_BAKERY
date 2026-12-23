@@ -48,7 +48,14 @@ export default async function handler(req, res) {
       isOwner,
     };
 
-    const token = signSession(safeUser);
+    let token;
+    try {
+      token = signSession(safeUser);
+    } catch {
+      return res.status(500).json({
+        error: 'Server SESSION_SECRET is missing or too short in Vercel Environment Variables.',
+      });
+    }
     res.setHeader('Set-Cookie', buildSessionCookie(token));
     res.setHeader('Cache-Control', 'no-store');
     return res.status(200).json({
