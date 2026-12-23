@@ -1,0 +1,1032 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion, useReducedMotion, useScroll } from 'framer-motion';
+import {
+  ArrowRight,
+  Award,
+  Check,
+  Clock,
+  DoorOpen,
+  Home,
+  LayoutGrid,
+  MapPin,
+  MessageCircle,
+  PackageCheck,
+  Palette,
+  Plus,
+  Search,
+  ShoppingBag,
+  Sparkles,
+} from 'lucide-react';
+import { CATEGORIES, PRODUCTS, REAL_COMBOS, STORE_INFO } from './data/bakeryData';
+import { EASE_OUT, PRESS_TAP } from './utils/motion';
+import { getStoreOpenStatus } from './utils/hours';
+import { fetchMenuWithSheetFallback } from './utils/sheetMenu';
+import LoadingSkeleton from './components/LoadingSkeleton';
+import EntranceDoors from './components/EntranceDoors';
+import {
+  CinematicWelcomeBanner,
+  KitchenAndEveningSection,
+} from './components/CinematicStorySections';
+import HeroStage from './components/HeroStage';
+import ProductDetailModal from './components/ProductDetailModal';
+import BundleBuilderModal from './components/BundleBuilderModal';
+import OrderStatusModal from './components/OrderStatusModal';
+import CustomMenuModal from './components/CustomMenuModal';
+import RollingNumber from './components/RollingNumber';
+import VegMark from './components/VegMark';
+
+const THEMES = [
+  { id: 'bakers', label: 'Indian Bakers' },
+  { id: 'signature', label: 'Signature' },
+  { id: 'cafe', label: 'Soft Café' },
+  { id: 'luxury', label: 'Dark Luxury' },
+];
+
+const SPOTLIGHT_IDS = [
+  'chicken-tikka-roll',
+  'fresh-fruit-cake',
+  'pineapple-pastry',
+  'dark-choco-shake',
+];
+
+const CART_STORAGE_KEY = 'indian_bakery_cart_v1';
+const INTRO_SESSION_KEY = 'ib_door_intro_seen_v1';
+
+export default function App() {
+  const prefersReduced = useReducedMotion();
+  const { scrollYProgress } = useScroll();
+  const [loading, setLoading] = useState(true);
+  const [theme, setTheme] = useState('bakers');
+
+  // Play cinematic door entrance on every page load / refresh (skipped if reduced motion is enabled)
+  const [showEntrance, setShowEntrance] = useState(true);
+
+  const [menuProducts, setMenuProducts] = useState(PRODUCTS);
+  const [menuSource, setMenuSource] = useState('local');
+  const [storeStatus, setStoreStatus] = useState(() => getStoreOpenStatus());
+
+  const [activeCategory, setActiveCategory] = useState('All');
+  const [dietFilter, setDietFilter] = useState('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [activeHeroIdx, setActiveHeroIdx] = useState(0);
+  const [activeNav, setActiveNav] = useState('home');
+
+  const [selectedProduct, setSelectedProduct] = useState(null);
+  const [bundleOpen, setBundleOpen] = useState(false);
+  const [orderModalOpen, setOrderModalOpen] = useState(false);
+  const [fullMenuOpen, setFullMenuOpen] = useState(false);
+
+  const [cart, setCart] = useState(() => {
+    try {
+      const saved = localStorage.getItem(CART_STORAGE_KEY);
+      if (!saved) return [];
+      const parsed = JSON.parse(saved);
+      if (!Array.isArray(parsed)) return [];
+      return parsed
+        .slice(0, 20)
+        .filter(
+          (item) =>
+            item &&
+            typeof item.id === 'string' &&
+            typeof item.name === 'string' &&
+            Number.isFinite(item.unitPrice) &&
+            item.unitPrice >= 0 &&
+            Number.isInteger(item.qty) &&
+            item.qty > 0
+        )
+        .map((item) => ({ ...item, qty: Math.min(50, item.qty) }));
+    } catch {
+      return [];
+    }
+  });
+
+  const [lastAdded, setLastAdded] = useState(null);
+  const [justAddedId, setJustAddedId] = useState(null);
+  const [addedToast, setAddedToast] = useState(null);
+  const [orderSummary, setOrderSummary] = useState(null);
+  const [flyingItem, setFlyingItem] = useState(null);
+
+  useEffect(() => {
+    let active = true;
+    const minTimer = new Promise((r) => setTimeout(r, 400));
+    const sheetFetch = fetchMenuWithSheetFallback(STORE_INFO.sheetCsvUrl, PRODUCTS);
+    Promise.all([minTimer, sheetFetch]).then(([, result]) => {
+      if (!active) return;
+      setMenuProducts(result.products);
+      setMenuSource(result.source);
+      setLoading(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const interval = setInterval(() => {
+      setStoreStatus(getStoreOpenStatus());
+    }, 60000);
+    return () => clearInterval(interval);
+  }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(cart));
+    } catch {
+      // Ignore storage quota issues
+    }
+  }, [cart]);
+
+  useEffect(() => {
+    const onScroll = () => {
+      const combosEl = document.getElementById('real-combos');
+      const menuEl = document.getElementById('browse-menu');
+      const y = window.scrollY + 180;
+      if (combosEl && y >= combosEl.offsetTop) {
+        setActiveNav('combos');
+      } else if (menuEl && y >= menuEl.offsetTop) {
+        setActiveNav('menu');
+      } else {
+        setActiveNav('home');
+      }
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
+  useEffect(() => {
+    if (theme === 'signature') {
+      document.documentElement.removeAttribute('data-theme');
+    } else {
+      document.documentElement.setAttribute('data-theme', theme);
+    }
+  }, [theme]);
+
+  const handleCompleteEntrance = useCallback(() => {
+    setShowEntrance(false);
+  }, []);
+
+  const spotlightProducts = useMemo(() => {
+    const picks = SPOTLIGHT_IDS.map((id) => menuProducts.find((p) => p.id === id)).filter(Boolean);
+    return picks.length > 0 ? picks : menuProducts.slice(0, 4);
+  }, [menuProducts]);
+
+  const filteredProducts = useMemo(() => {
+    return menuProducts.filter((p) => {
+      const catOk = activeCategory === 'All' || p.category === activeCategory;
+      const dietOk = dietFilter === 'all' || (dietFilter === 'veg' ? p.veg : !p.veg);
+      const q = searchQuery.trim().toLowerCase();
+      const searchOk =
+        !q ||
+        p.name.toLowerCase().includes(q) ||
+        p.category.toLowerCase().includes(q) ||
+        p.oneLine.toLowerCase().includes(q);
+      return catOk && dietOk && searchOk;
+    });
+  }, [menuProducts, activeCategory, dietFilter, searchQuery]);
+
+  const totalTrayCount = cart.reduce((sum, i) => sum + i.qty, 0);
+  const totalTrayAmount = cart.reduce((sum, i) => sum + i.unitPrice * i.qty, 0);
+
+  const handleAddToCart = (itemPayload, sourceRect = null) => {
+    const cartKey = `${itemPayload.id}-${itemPayload.selectedSize}-${itemPayload.selectedVariant}`;
+
+    if (sourceRect && !prefersReduced) {
+      setFlyingItem({
+        image: itemPayload.sceneImage,
+        startX: sourceRect.left + sourceRect.width / 2,
+        startY: sourceRect.top + sourceRect.height / 2,
+        key: Date.now(),
+      });
+      setTimeout(() => setFlyingItem(null), 900);
+    }
+
+    setCart((prev) => {
+      const existing = prev.find((c) => c.cartKey === cartKey);
+      if (existing) {
+        return prev.map((c) => (c.cartKey === cartKey ? { ...c, qty: c.qty + 1 } : c));
+      }
+      return [...prev, { ...itemPayload, cartKey, qty: 1 }];
+    });
+
+    setLastAdded({
+      ...itemPayload,
+      addedAt: Date.now(),
+    });
+
+    setJustAddedId(itemPayload.id);
+    setAddedToast({
+      name: itemPayload.name,
+      price: itemPayload.unitPrice,
+      image: itemPayload.sceneImage,
+      key: Date.now(),
+    });
+    setTimeout(() => {
+      setJustAddedId((curr) => (curr === itemPayload.id ? null : curr));
+    }, 1000);
+    setTimeout(() => {
+      setAddedToast((curr) => (curr && Date.now() - curr.key >= 2900 ? null : curr));
+    }, 3100);
+  };
+
+  const handleAddCombo = (combo, e) => {
+    const rect = e?.currentTarget?.getBoundingClientRect();
+    handleAddToCart(
+      {
+        id: combo.id,
+        name: combo.name,
+        veg: combo.veg,
+        unitPrice: combo.price,
+        price: combo.price,
+        selectedSize: 'Combo Pack',
+        selectedVariant: 'Counter Special',
+        personalNote: combo.includes,
+        sceneImage: combo.image,
+        colourWorld: combo.colour,
+        sizes: [{ id: 'combo', label: 'Combo Pack', detail: 'Includes 3 items', delta: 0 }],
+        variants: ['Counter Special'],
+      },
+      rect
+    );
+  };
+
+  const handleQuickPlus = (e, product) => {
+    e.stopPropagation();
+    if (!product.inStock) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    handleAddToCart(
+      {
+        ...product,
+        unitPrice: product.price,
+        selectedSize: product.sizes[0].label,
+        selectedVariant: product.variants[0],
+        personalNote: '',
+      },
+      rect
+    );
+  };
+
+  const handleUpdateQty = (cartKey, nextQty) => {
+    if (nextQty <= 0) {
+      setCart((prev) => prev.filter((c) => c.cartKey !== cartKey));
+    } else {
+      setCart((prev) => prev.map((c) => (c.cartKey === cartKey ? { ...c, qty: nextQty } : c)));
+    }
+  };
+
+  const scrollToSection = (id, navKey) => {
+    setActiveNav(navKey);
+    const el = document.getElementById(id);
+    if (el) el.scrollIntoView({ behavior: prefersReduced ? 'auto' : 'smooth' });
+  };
+
+  if (loading) {
+    return <LoadingSkeleton />;
+  }
+
+  return (
+    <div className="min-h-screen pb-28 lg:pb-12">
+      {/* 60-Frame Canvas Door-Opening Start Intro */}
+      <AnimatePresence>
+        {showEntrance && !prefersReduced && (
+          <EntranceDoors onComplete={handleCompleteEntrance} />
+        )}
+      </AnimatePresence>
+
+      {/* Flying Add-to-Cart Thumbnail */}
+      <AnimatePresence>
+        {flyingItem && (
+          <motion.img
+            key={flyingItem.key}
+            src={flyingItem.image}
+            alt=""
+            initial={{
+              position: 'fixed',
+              left: flyingItem.startX - 24,
+              top: flyingItem.startY - 24,
+              width: 48,
+              height: 48,
+              borderRadius: 999,
+              zIndex: 80,
+              scale: 1.2,
+              opacity: 1,
+            }}
+            animate={{
+              left: typeof window !== 'undefined' ? window.innerWidth - 88 : 300,
+              top: 22,
+              scale: 0.45,
+              opacity: 0,
+            }}
+            transition={{ duration: 0.75, ease: EASE_OUT }}
+            className="pointer-events-none object-cover shadow-2xl ring-2 ring-white"
+          />
+        )}
+      </AnimatePresence>
+
+      {/* Single-Row Solid Clean Top Header */}
+      <header className="sticky top-0 z-30 border-b border-black/8 bg-[var(--canvas)]">
+        <div className="mx-auto flex max-w-[1200px] items-center justify-between gap-3 px-4 py-2.5">
+          {/* Brand with Real Chef Badge */}
+          <button
+            onClick={() => scrollToSection('hero-top', 'home')}
+            className="flex min-w-0 items-center gap-2.5 text-left"
+          >
+            <img
+              src="/assets/cinematic/chef-badge.webp"
+              alt="Indian Bakers Logo"
+              className="h-10 w-10 shrink-0 rounded-full bg-white p-0.5 object-contain shadow-sm ring-1 ring-black/10"
+            />
+            <div className="min-w-0">
+              <span className="font-display block truncate text-base leading-none uppercase text-[var(--ink)] sm:text-lg">
+                {STORE_INFO.name}
+              </span>
+              <span className="mt-0.5 flex items-center gap-1.5 truncate text-[11px] font-semibold text-[var(--ink-muted)]">
+                <span
+                  className={`inline-block h-1.5 w-1.5 shrink-0 rounded-full ${
+                    storeStatus.isOpen ? 'bg-emerald-500' : 'bg-amber-500'
+                  }`}
+                />
+                <span className="truncate">{storeStatus.shortStatus} · Padmavathi Colony</span>
+              </span>
+            </div>
+          </button>
+
+          {/* Desktop Nav Pills */}
+          <nav className="hidden items-center gap-1 rounded-full bg-[var(--surface)] p-1 lg:flex">
+            {[
+              { id: 'home', label: 'Spotlight', action: () => scrollToSection('hero-top', 'home') },
+              {
+                id: 'menu',
+                label: `Menu (${menuProducts.length})`,
+                action: () => scrollToSection('browse-menu', 'menu'),
+              },
+              {
+                id: 'combos',
+                label: 'Combos ₹169',
+                action: () => scrollToSection('real-combos', 'combos'),
+              },
+              {
+                id: 'full',
+                label: '305+ Full List',
+                action: () => {
+                  setActiveNav('full');
+                  setFullMenuOpen(true);
+                },
+              },
+            ].map((item) => {
+              const active = activeNav === item.id;
+              return (
+                <button
+                  key={item.id}
+                  onClick={item.action}
+                  className="relative min-h-[38px] rounded-full px-4 text-xs font-bold transition"
+                >
+                  {active && (
+                    <motion.span
+                      layoutId="desktop-nav-pill"
+                      transition={{ duration: 0.25, ease: EASE_OUT }}
+                      className="absolute inset-0 rounded-full bg-[#0E0C0E]"
+                    />
+                  )}
+                  <span className={`relative z-10 ${active ? 'text-white' : 'text-[var(--ink)]'}`}>
+                    {item.label}
+                  </span>
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* Right Actions: Replay Intro + Tray */}
+          <div className="flex shrink-0 items-center gap-2">
+            {!prefersReduced && (
+              <motion.button
+                whileTap={PRESS_TAP}
+                onClick={() => setShowEntrance(true)}
+                title="Replay Door Entrance"
+                className="hidden min-h-[42px] items-center gap-1.5 rounded-full bg-[var(--surface)] px-3.5 text-xs font-bold text-[var(--ink)] transition hover:opacity-85 sm:inline-flex"
+              >
+                <DoorOpen className="h-3.5 w-3.5 text-[var(--accent)]" />
+                <span>Door Intro</span>
+              </motion.button>
+            )}
+
+            <motion.button
+              key={`header-tray-${totalTrayCount}`}
+              initial={totalTrayCount > 0 && !prefersReduced ? { scale: 1.08 } : false}
+              animate={{ scale: 1 }}
+              whileTap={PRESS_TAP}
+              onClick={() => setBundleOpen(true)}
+              className={`flex min-h-[42px] items-center gap-2 rounded-full px-3.5 py-2 text-xs font-bold text-white shadow-md transition-colors sm:px-4 ${
+                justAddedId ? 'bg-emerald-600' : 'bg-[#0E0C0E]'
+              }`}
+            >
+              <ShoppingBag className="h-4 w-4" />
+              <span>Tray</span>
+              <span className="rounded-full bg-[#F2B400] px-2 py-0.5 text-[11px] font-extrabold text-[#17120F]">
+                {totalTrayCount}
+              </span>
+              {totalTrayAmount > 0 && (
+                <RollingNumber value={totalTrayAmount} className="hidden text-xs sm:inline-flex" />
+              )}
+            </motion.button>
+          </div>
+        </div>
+
+        {/* Thin Gradient Scroll Progress Line */}
+        <motion.div
+          style={{ scaleX: scrollYProgress, transformOrigin: '0% 50%' }}
+          className="h-[2px] w-full bg-gradient-to-r from-[#A8864A] via-[#F2B400] to-[#A8864A]"
+        />
+      </header>
+
+      {/* Main Content */}
+      <main id="hero-top">
+        {/* Cinematic Steaming Table Hero Banner */}
+        <CinematicWelcomeBanner
+          onExploreMenu={() => scrollToSection('browse-menu', 'menu')}
+          onOpenFullMenu={() => setFullMenuOpen(true)}
+        />
+
+        {/* Compact Theme / Mood Switcher Bar (Cleanly in page flow, keeping header slim) */}
+        <div className="mx-auto flex max-w-[1200px] flex-wrap items-center justify-between gap-2 px-4 pt-3">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[var(--ink-muted)] uppercase">
+              <Palette className="h-3.5 w-3.5" />
+              <span>Mood:</span>
+            </span>
+            {THEMES.map((t) => (
+              <button
+                key={t.id}
+                onClick={() => setTheme(t.id)}
+                className={`rounded-full px-3 py-1.5 text-[11px] font-bold transition ${
+                  theme === t.id
+                    ? 'bg-[#0E0C0E] text-white shadow-sm'
+                    : 'bg-[var(--surface)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+
+          {!prefersReduced && (
+            <button
+              onClick={() => setShowEntrance(true)}
+              className="inline-flex items-center gap-1 rounded-full bg-[var(--surface)] px-3 py-1.5 text-[11px] font-bold text-[var(--ink)] sm:hidden"
+            >
+              <DoorOpen className="h-3.5 w-3.5 text-[var(--accent)]" />
+              <span>Replay Door Intro</span>
+            </button>
+          )}
+        </div>
+
+        {/* Interactive Dish Spotlight Stage (Floating Cut-outs & Colour Worlds) */}
+        <HeroStage
+          spotlightProducts={spotlightProducts}
+          activeHeroIdx={activeHeroIdx}
+          setActiveHeroIdx={setActiveHeroIdx}
+          lastAdded={lastAdded}
+          storeStatus={storeStatus}
+          onOpenProduct={(p) => setSelectedProduct(p)}
+          onOpenBundle={() => setBundleOpen(true)}
+          onOpenFullMenu={() => setFullMenuOpen(true)}
+        />
+
+        {/* Browse Section with Sticky Search, Veg/Non-Veg Filter & Category Chips */}
+        <section id="browse-menu" className="mx-auto max-w-[1200px] px-4 pt-6 pb-8">
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <div>
+              <p className="text-xs font-bold tracking-wider text-[var(--accent)] uppercase">
+                Curated Visual Counter {menuSource === 'sheet' ? '· Live Sheet Synced' : ''}
+              </p>
+              <h2 className="font-display mt-1 text-3xl uppercase text-[var(--ink)] sm:text-4xl">
+                Pick a Bake, Bite or Shake
+              </h2>
+            </div>
+            <button
+              onClick={() => setFullMenuOpen(true)}
+              className="min-h-[44px] rounded-full bg-[var(--surface)] px-4 py-2 text-xs font-bold text-[var(--ink)] transition hover:opacity-85"
+            >
+              View All 305+ Prices & Custom Cakes →
+            </button>
+          </div>
+
+          {/* Search + Veg/Non-Veg Toggle + Category Chips (Clean inline bar, no overlapping double sticky) */}
+          <div className="mt-5 space-y-3">
+            <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+              <div className="relative flex-1 max-w-md">
+                <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[var(--ink-muted)]" />
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search roll, fruit cake, brownie, shake..."
+                  aria-label="Search menu items"
+                  className="min-h-[44px] w-full rounded-full bg-[var(--card)] pr-4 pl-10 text-xs font-semibold text-[var(--ink)] soft-card-shadow placeholder:text-[var(--ink-muted)] focus:outline-2 focus:outline-[var(--accent)]"
+                />
+              </div>
+
+              <div className="flex items-center gap-1.5 self-start rounded-full bg-[var(--surface)] p-1">
+                {[
+                  { id: 'all', label: 'All' },
+                  { id: 'veg', label: 'Veg', dot: 'bg-emerald-600' },
+                  { id: 'nonveg', label: 'Non-Veg', dot: 'bg-red-600' },
+                ].map((f) => {
+                  const active = dietFilter === f.id;
+                  return (
+                    <button
+                      key={f.id}
+                      onClick={() => setDietFilter(f.id)}
+                      className={`flex min-h-[36px] items-center gap-1.5 rounded-full px-3.5 text-xs font-bold transition ${
+                        active ? 'bg-[#0E0C0E] text-white' : 'text-[var(--ink)]'
+                      }`}
+                    >
+                      {f.dot && <span className={`h-2 w-2 rounded-full ${f.dot}`} />}
+                      <span>{f.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="no-scrollbar flex gap-2 overflow-x-auto pb-1">
+              {CATEGORIES.map((cat) => {
+                const active = activeCategory === cat;
+                return (
+                  <motion.button
+                    key={cat}
+                    whileTap={PRESS_TAP}
+                    onClick={() => setActiveCategory(cat)}
+                    className={`min-h-[42px] shrink-0 rounded-full px-5 py-2 text-xs font-bold transition ${
+                      active
+                        ? 'bg-[#0E0C0E] text-white shadow-md'
+                        : 'bg-[var(--card)] text-[var(--ink)] soft-card-shadow hover:opacity-85'
+                    }`}
+                  >
+                    {cat}
+                  </motion.button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Product Grid */}
+          {filteredProducts.length === 0 ? (
+            <div className="mt-6 rounded-[24px] bg-[var(--card)] p-10 text-center soft-card-shadow">
+              <p className="font-display text-2xl uppercase">No matching dishes found</p>
+              <button
+                onClick={() => {
+                  setActiveCategory('All');
+                  setDietFilter('all');
+                  setSearchQuery('');
+                }}
+                className="mt-4 min-h-[44px] rounded-full bg-[#0E0C0E] px-6 text-xs font-bold text-white"
+              >
+                Reset Filters
+              </button>
+            </div>
+          ) : (
+            <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+              {filteredProducts.map((product, idx) => (
+                <motion.article
+                  key={product.id}
+                  initial={prefersReduced ? { opacity: 0 } : { opacity: 0, y: 18 }}
+                  whileInView={{ opacity: 1, y: 0 }}
+                  viewport={{ once: true, margin: '-30px' }}
+                  transition={{
+                    duration: 0.45,
+                    delay: Math.min(idx * 0.04, 0.28),
+                    ease: EASE_OUT,
+                  }}
+                  onClick={() => setSelectedProduct(product)}
+                  className="group flex cursor-pointer flex-col justify-between rounded-[20px] bg-[var(--card)] p-3.5 soft-card-shadow transition-transform duration-200 hover:-translate-y-1"
+                >
+                  <div>
+                    <div
+                      className="relative aspect-square overflow-hidden rounded-[16px]"
+                      style={{
+                        background: `radial-gradient(circle at 50% 45%, ${product.colourWorld.light}, ${product.colourWorld.dark})`,
+                      }}
+                    >
+                      <img
+                        src={product.sceneImage}
+                        alt={product.name}
+                        loading="lazy"
+                        className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
+                      />
+                      <span className="absolute top-2.5 left-2.5 rounded-full bg-black/55 px-2.5 py-1 text-[10px] font-bold tracking-wider text-white uppercase backdrop-blur-md">
+                        {product.badge}
+                      </span>
+                      {!product.inStock && (
+                        <div className="absolute inset-0 flex items-center justify-center bg-black/65">
+                          <span className="rounded-full bg-white px-4 py-1.5 text-xs font-bold text-[#0E0C0E] uppercase">
+                            Sold Out Today
+                          </span>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="mt-3 flex items-center justify-between gap-2">
+                      <VegMark veg={product.veg} egglessOption={product.egglessOption} />
+                      {product.bestseller && (
+                        <span className="text-[10px] font-extrabold tracking-wider text-[var(--accent)] uppercase">
+                          Popular
+                        </span>
+                      )}
+                    </div>
+                    <h3 className="mt-1.5 text-base font-bold text-[var(--ink)]">{product.name}</h3>
+                    <p className="mt-1 line-clamp-1 text-xs text-[var(--ink-muted)]">
+                      {product.oneLine}
+                    </p>
+                  </div>
+
+                  <div className="mt-4 flex items-center justify-between pt-1">
+                    <div>
+                      <span className="font-display text-2xl text-[var(--ink)]">
+                        ₹{product.price}
+                      </span>
+                      {product.swiggyPrice > product.price && (
+                        <span className="ml-1.5 text-[11px] font-medium text-[var(--ink-muted)]">
+                          Direct
+                        </span>
+                      )}
+                    </div>
+
+                    <motion.button
+                      whileTap={PRESS_TAP}
+                      disabled={!product.inStock}
+                      onClick={(e) => handleQuickPlus(e, product)}
+                      aria-label={`Add ${product.name} to tray`}
+                      className={`flex h-11 w-11 items-center justify-center rounded-full text-white shadow-md transition hover:scale-105 disabled:opacity-35 ${
+                        justAddedId === product.id ? 'bg-emerald-600 scale-110' : 'bg-[#0E0C0E]'
+                      }`}
+                    >
+                      {justAddedId === product.id ? (
+                        <Check className="h-5 w-5" />
+                      ) : (
+                        <Plus className="h-5 w-5" />
+                      )}
+                    </motion.button>
+                  </div>
+                </motion.article>
+              ))}
+            </div>
+          )}
+        </section>
+
+        {/* Real Combos Section (From ₹169) */}
+        <section id="real-combos" className="mx-auto max-w-[1200px] px-4 py-6">
+          <div>
+            <p className="text-xs font-bold tracking-wider text-[var(--accent)] uppercase">
+              Counter & Evening Combos
+            </p>
+            <h2 className="font-display mt-1 text-3xl uppercase text-[var(--ink)]">
+              Meal Combos Starting ₹169
+            </h2>
+          </div>
+
+          <div className="mt-4 grid gap-4 md:grid-cols-3">
+            {REAL_COMBOS.map((combo) => (
+              <div
+                key={combo.id}
+                className="flex flex-col justify-between rounded-[24px] p-4 text-white shadow-lg"
+                style={{
+                  background: `radial-gradient(circle at 20% 20%, ${combo.colour.light}, ${combo.colour.dark})`,
+                }}
+              >
+                <div className="flex items-start gap-3.5">
+                  <img
+                    src={combo.image}
+                    alt={combo.name}
+                    loading="lazy"
+                    className="h-20 w-20 shrink-0 rounded-[16px] object-cover ring-2 ring-white/20"
+                  />
+                  <div>
+                    <div className="flex items-center gap-1.5">
+                      <VegMark veg={combo.veg} />
+                      <span className="text-[10px] font-bold tracking-wider text-white/80 uppercase">
+                        {combo.tag}
+                      </span>
+                    </div>
+                    <h3 className="font-display mt-1 text-xl uppercase">{combo.name}</h3>
+                    <p className="mt-1 text-xs leading-relaxed text-white/80">{combo.includes}</p>
+                  </div>
+                </div>
+
+                <div className="mt-4 flex items-center justify-between border-t border-white/15 pt-3">
+                  <span className="font-display text-2xl">₹{combo.price}</span>
+                  <motion.button
+                    whileTap={PRESS_TAP}
+                    onClick={(e) => handleAddCombo(combo, e)}
+                    className={`flex min-h-[40px] items-center gap-1.5 rounded-full px-4 text-xs font-bold transition ${
+                      justAddedId === combo.id
+                        ? 'bg-emerald-500 text-white'
+                        : 'bg-white text-[#0E0C0E]'
+                    }`}
+                  >
+                    {justAddedId === combo.id ? (
+                      <>
+                        <Check className="h-3.5 w-3.5" />
+                        <span>Added!</span>
+                      </>
+                    ) : (
+                      <>
+                        <Plus className="h-3.5 w-3.5" />
+                        <span>Add Combo</span>
+                      </>
+                    )}
+                  </motion.button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* From the Kitchen + Inside Counter + Evening Invitation */}
+        <KitchenAndEveningSection />
+
+        {/* Verified Store Highlights & Direct Contact */}
+        <section className="mx-auto max-w-[1200px] px-4 py-4">
+          <div className="grid gap-4 md:grid-cols-2">
+            <div className="flex items-center justify-between gap-4 rounded-[20px] bg-[var(--card)] p-4 soft-card-shadow">
+              <div className="flex items-center gap-3.5">
+                <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-emerald-700 text-white">
+                  <Award className="h-5 w-5" />
+                </span>
+                <div>
+                  <p className="text-[11px] font-semibold text-[var(--ink-muted)] uppercase">
+                    Verified Heritage · Mahbubnagar
+                  </p>
+                  <h3 className="text-sm font-bold text-[var(--ink)]">
+                    Trusted Local Bakery & Custom Cake Counter
+                  </h3>
+                  <p className="mt-0.5 text-xs text-[var(--ink-muted)]">
+                    Eggless & sugar-free custom cakes via WhatsApp photo inquiry.
+                  </p>
+                </div>
+              </div>
+              <span className="shrink-0 rounded-full bg-[var(--surface)] px-3.5 py-1.5 text-xs font-extrabold text-[var(--ink)]">
+                14 YRS
+              </span>
+            </div>
+
+            <div className="flex items-center justify-between gap-4 rounded-[20px] bg-[var(--card)] p-4 soft-card-shadow">
+              <div className="flex items-center gap-3.5">
+                <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[#973D20] text-white">
+                  <Clock className="h-5 w-5" />
+                </span>
+                <div>
+                  <p className="text-[11px] font-semibold text-[var(--ink-muted)] uppercase">
+                    Daily Counter & Hangout Spot
+                  </p>
+                  <h3 className="text-sm font-bold text-[var(--ink)]">
+                    Open 10 AM – 12 AM · Budget Bites & Shakes
+                  </h3>
+                  <p className="mt-0.5 text-xs text-[var(--ink-muted)]">
+                    Pastries from ₹20 · Rolls ₹40 · Meal combos from ₹169.
+                  </p>
+                </div>
+              </div>
+              <span className="shrink-0 rounded-full bg-[var(--surface)] px-3.5 py-1.5 text-xs font-extrabold text-[var(--ink)]">
+                305+
+              </span>
+            </div>
+          </div>
+
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-4 rounded-[24px] bg-[var(--luxury-card)] p-5 text-white shadow-xl">
+            <div className="flex items-center gap-3">
+              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/12">
+                <Sparkles className="h-5 w-5 text-amber-300" />
+              </span>
+              <div>
+                <h3 className="text-sm font-bold">
+                  Planning a Birthday or Late-Night Hangout in Padmavathi Colony?
+                </h3>
+                <p className="text-xs text-white/75">
+                  Send your custom cake photo on WhatsApp or visit beside Himalayan Restaurant.
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-2.5">
+              <a
+                href={`https://wa.me/${STORE_INFO.whatsappNumber}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex min-h-[44px] items-center gap-2 rounded-full bg-emerald-600 px-5 text-xs font-bold text-white hover:bg-emerald-500"
+              >
+                <MessageCircle className="h-4 w-4" />
+                <span>WhatsApp +91 96666 69169</span>
+              </a>
+              <a
+                href={STORE_INFO.mapsUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex min-h-[44px] items-center gap-2 rounded-full bg-white/14 px-5 text-xs font-bold text-white hover:bg-white/25"
+              >
+                <MapPin className="h-4 w-4" />
+                <span>Google Maps</span>
+              </a>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      {/* Quiet Footer with Maps Link & FSSAI Slot */}
+      <footer className="mx-auto mt-8 max-w-[1200px] border-t border-black/10 px-4 pt-6 pb-8 text-xs text-[var(--ink-muted)]">
+        <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
+          <div className="space-y-1.5">
+            <p className="font-display text-xl uppercase text-[var(--ink)]">
+              {STORE_INFO.name} · {STORE_INFO.altName}
+            </p>
+            <p className="flex items-start gap-1.5">
+              <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <span>{STORE_INFO.address}</span>
+            </p>
+            <p>
+              Counter: {STORE_INFO.hoursCounter} · Web 5 km Delivery: {STORE_INFO.hoursDelivery}
+            </p>
+            <p className="font-medium text-[var(--ink-muted)]">{STORE_INFO.fssaiNumber}</p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-4 font-bold text-[var(--ink)]">
+            <button onClick={() => scrollToSection('browse-menu', 'menu')} className="hover:underline">
+              Menu
+            </button>
+            <button onClick={() => scrollToSection('real-combos', 'combos')} className="hover:underline">
+              Combos
+            </button>
+            <button onClick={() => setFullMenuOpen(true)} className="hover:underline">
+              305+ Price List
+            </button>
+            <a
+              href={STORE_INFO.mapsUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="hover:underline"
+            >
+              Directions
+            </a>
+            <a href={`tel:+${STORE_INFO.phoneRaw}`} className="hover:underline">
+              {STORE_INFO.phoneDisplay}
+            </a>
+          </div>
+        </div>
+      </footer>
+
+      {/* Mobile Floating Pill Navigation at Bottom */}
+      <nav
+        aria-label="Mobile Navigation"
+        className="fixed inset-x-4 bottom-4 z-40 mx-auto flex max-w-md items-center justify-between rounded-full bg-[var(--card)]/95 p-1.5 soft-card-shadow backdrop-blur-xl lg:hidden"
+      >
+        {[
+          {
+            id: 'home',
+            label: 'Home',
+            icon: Home,
+            onClick: () => scrollToSection('hero-top', 'home'),
+          },
+          {
+            id: 'menu',
+            label: 'Menu',
+            icon: LayoutGrid,
+            onClick: () => scrollToSection('browse-menu', 'menu'),
+          },
+          {
+            id: 'bundle',
+            label: totalTrayCount > 0 ? `Tray (${totalTrayCount})` : 'Tray',
+            icon: ShoppingBag,
+            onClick: () => {
+              setActiveNav('bundle');
+              setBundleOpen(true);
+            },
+          },
+          {
+            id: 'order',
+            label: 'Ticket',
+            icon: PackageCheck,
+            onClick: () => {
+              setActiveNav('order');
+              setOrderModalOpen(true);
+            },
+          },
+        ].map((tab) => {
+          const active = activeNav === tab.id;
+          const Icon = tab.icon;
+          return (
+            <motion.button
+              key={tab.id}
+              whileTap={PRESS_TAP}
+              onClick={tab.onClick}
+              className={`flex min-h-[44px] items-center gap-1.5 rounded-full px-4 py-2 text-xs font-bold transition ${
+                active ? 'bg-[#0E0C0E] text-white shadow' : 'text-[var(--ink-muted)]'
+              }`}
+            >
+              <Icon className="h-4 w-4" />
+              {active && <span>{tab.label}</span>}
+            </motion.button>
+          );
+        })}
+      </nav>
+
+      {/* Floating Added-to-Tray Toast Pill (tells you clearly where + went) */}
+      <AnimatePresence>
+        {addedToast && !bundleOpen && !selectedProduct && (
+          <motion.div
+            key={addedToast.key}
+            initial={prefersReduced ? { opacity: 0 } : { y: 30, opacity: 0, scale: 0.94 }}
+            animate={{ y: 0, opacity: 1, scale: 1 }}
+            exit={prefersReduced ? { opacity: 0 } : { y: 20, opacity: 0, scale: 0.95 }}
+            transition={{ duration: 0.25, ease: EASE_OUT }}
+            className="fixed inset-x-4 bottom-20 z-40 mx-auto flex max-w-md items-center justify-between gap-3 rounded-full bg-[#0E0C0E] p-2 pr-3 text-white shadow-2xl ring-1 ring-[#F2B400]/45 lg:inset-x-auto lg:right-6 lg:bottom-6"
+          >
+            <div className="flex min-w-0 items-center gap-2.5">
+              <img
+                src={addedToast.image}
+                alt=""
+                className="h-10 w-10 shrink-0 rounded-full object-cover ring-2 ring-emerald-400"
+              />
+              <div className="min-w-0">
+                <p className="text-[10px] font-extrabold tracking-wider text-emerald-400 uppercase">
+                  Added to Tray ({totalTrayCount})
+                </p>
+                <p className="truncate text-xs font-bold">
+                  {addedToast.name} · ₹{addedToast.price}
+                </p>
+              </div>
+            </div>
+            <button
+              onClick={() => {
+                setAddedToast(null);
+                setBundleOpen(true);
+              }}
+              className="flex min-h-[38px] shrink-0 items-center gap-1 rounded-full bg-[#F2B400] px-3.5 text-xs font-extrabold text-[#17120F]"
+            >
+              <span>Open Tray</span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Modals */}
+      <AnimatePresence>
+        {selectedProduct && (
+          <ProductDetailModal
+            product={selectedProduct}
+            products={menuProducts}
+            cartCount={totalTrayCount}
+            cartTotal={totalTrayAmount}
+            onSelectProduct={setSelectedProduct}
+            onOpenTray={() => setBundleOpen(true)}
+            onClose={() => setSelectedProduct(null)}
+            onAddToCart={(item) => handleAddToCart(item)}
+          />
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {bundleOpen && (
+          <BundleBuilderModal
+            products={menuProducts}
+            cart={cart}
+            storeStatus={storeStatus}
+            onUpdateQty={handleUpdateQty}
+            onAddProduct={(item) => handleAddToCart(item)}
+            onClearCart={() => setCart([])}
+            onClose={() => setBundleOpen(false)}
+            onProceedToOrder={(summary) => {
+              setOrderSummary(summary);
+              setBundleOpen(false);
+              setOrderModalOpen(true);
+            }}
+          />
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {orderModalOpen && (
+          <OrderStatusModal
+            orderSummary={orderSummary}
+            cart={cart}
+            onClose={() => setOrderModalOpen(false)}
+            onResetOrder={() => {
+              setCart([]);
+              setOrderSummary(null);
+              setOrderModalOpen(false);
+            }}
+          />
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {fullMenuOpen && (
+          <CustomMenuModal
+            cart={cart}
+            onAddToCart={(item) => handleAddToCart(item)}
+            onOpenTray={() => setBundleOpen(true)}
+            onClose={() => setFullMenuOpen(false)}
+          />
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}

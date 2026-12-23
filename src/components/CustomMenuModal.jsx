@@ -1,0 +1,599 @@
+import React, { useMemo, useState } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
+import {
+  ArrowRight,
+  Cake,
+  Check,
+  ListFilter,
+  MessageCircle,
+  Phone,
+  Plus,
+  Search,
+  ShoppingBag,
+  Sparkles,
+  X,
+} from 'lucide-react';
+import { FULL_MENU_DIRECTORY, STORE_INFO } from '../data/bakeryData';
+import { EASE_OUT, PRESS_TAP, SPRING_POP } from '../utils/motion';
+import RollingNumber from './RollingNumber';
+import VegMark from './VegMark';
+
+const OCCASIONS = ['Birthday', 'Anniversary', 'Engagement', 'Kids Theme', 'Surprise Gift'];
+const WEIGHTS = [
+  { id: 'half', label: '½ Kg', serves: '4–6 guests', est: 450 },
+  { id: 'one', label: '1 Kg', serves: '8–12 guests', est: 700 },
+  { id: 'onehalf', label: '1.5 Kg', serves: '14–18 guests', est: 1050 },
+  { id: 'two', label: '2 Kg+ Tier', serves: '20+ guests', est: 1450 },
+];
+const DIETARY_STYLES = ['100% Eggless', 'Classic', 'Sugar-Free'];
+const POPULAR_FLAVOURS = [
+  'Chocolate Pista Kunafa',
+  'Gulab Jamun',
+  'Kaju Katli',
+  'Ferrero Rocher',
+  'Red Velvet',
+  'Exotic Fresh Fruit',
+];
+
+export default function CustomMenuModal({ cart = [], onAddToCart, onOpenTray, onClose }) {
+  const prefersReduced = useReducedMotion();
+  const [activeTab, setActiveTab] = useState('menu'); // 'menu' | 'custom'
+  const [selectedGroup, setSelectedGroup] = useState('All');
+  const [dietFilter, setDietFilter] = useState('all'); // 'all' | 'veg' | 'nonveg'
+  const [query, setQuery] = useState('');
+  const [justAddedId, setJustAddedId] = useState(null);
+
+  // Custom Cake Studio state
+  const [occasion, setOccasion] = useState('Birthday');
+  const [weightIdx, setWeightIdx] = useState(1);
+  const [dietary, setDietary] = useState('100% Eggless');
+  const [cakeFlavor, setCakeFlavor] = useState('Chocolate Pista Kunafa');
+  const [customMsg, setCustomMsg] = useState('');
+
+  const selectedWeight = WEIGHTS[weightIdx] || WEIGHTS[1];
+
+  const groupNames = useMemo(
+    () => ['All', ...FULL_MENU_DIRECTORY.map((g) => g.group)],
+    []
+  );
+
+  const filteredGroups = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return FULL_MENU_DIRECTORY.filter(
+      (g) => selectedGroup === 'All' || g.group === selectedGroup
+    )
+      .map((group) => ({
+        ...group,
+        items: group.items.filter((item) => {
+          const dietOk =
+            dietFilter === 'all' || (dietFilter === 'veg' ? item.veg : !item.veg);
+          const searchOk =
+            !q ||
+            item.name.toLowerCase().includes(q) ||
+            item.note.toLowerCase().includes(q) ||
+            group.group.toLowerCase().includes(q);
+          return dietOk && searchOk;
+        }),
+      }))
+      .filter((g) => g.items.length > 0);
+  }, [selectedGroup, dietFilter, query]);
+
+  const totalVisibleItems = filteredGroups.reduce((sum, g) => sum + g.items.length, 0);
+  const trayCount = cart.reduce((sum, c) => sum + c.qty, 0);
+  const trayTotal = cart.reduce((sum, c) => sum + c.unitPrice * c.qty, 0);
+
+  const getQtyInTray = (itemId) => {
+    return cart
+      .filter((c) => c.id === itemId)
+      .reduce((sum, c) => sum + c.qty, 0);
+  };
+
+  const handleTapAdd = (item, group) => {
+    if (!onAddToCart) return;
+    onAddToCart({
+      id: item.id,
+      name: item.name,
+      veg: item.veg,
+      unitPrice: item.price,
+      price: item.price,
+      selectedSize: 'Standard',
+      selectedVariant: item.veg ? 'Veg' : 'Classic',
+      personalNote: item.note,
+      sceneImage: group.thumb,
+      colourWorld: { light: '#2A2D32', dark: '#141619' },
+      sizes: [{ id: 'std', label: 'Standard', detail: `₹${item.price}`, delta: 0 }],
+      variants: [item.veg ? 'Veg' : 'Classic'],
+    });
+    setJustAddedId(item.id);
+    setTimeout(() => {
+      setJustAddedId((curr) => (curr === item.id ? null : curr));
+    }, 900);
+  };
+
+  const customCakeUrl = `https://wa.me/${STORE_INFO.whatsappNumber}?text=${encodeURIComponent(
+    `Hi INDIAN BAKERY! I want to order a Custom Cake:\n• Occasion: ${occasion}\n• Weight: ${selectedWeight.label} (${selectedWeight.serves})\n• Style: ${dietary}\n• Flavour: ${cakeFlavor}${
+      customMsg.trim() ? `\n• Message on Cake: "${customMsg.trim()}"` : ''
+    }\n\n(I can send a reference photo right here on WhatsApp!)`
+  )}`;
+
+  return (
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 backdrop-blur-sm sm:items-center sm:p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Full Counter Menu and Custom Cake Studio"
+    >
+      <motion.div
+        initial={prefersReduced ? { opacity: 0 } : { y: 40, scale: 0.98, opacity: 0 }}
+        animate={{ y: 0, scale: 1, opacity: 1 }}
+        exit={prefersReduced ? { opacity: 0 } : { y: 30, opacity: 0 }}
+        transition={{ duration: 0.4, ease: EASE_OUT }}
+        className="relative flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-t-[32px] bg-[var(--canvas)] text-[var(--ink)] shadow-2xl sm:rounded-[32px]"
+      >
+        {/* Modal Header + Segmented View Switcher */}
+        <div className="border-b border-black/8 bg-[var(--canvas)] px-5 pt-5 pb-4 sm:px-7">
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--surface)] px-3 py-1 text-[11px] font-bold tracking-wider text-[var(--accent)] uppercase">
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>305+ Counter Varieties · Direct Store Prices</span>
+              </span>
+              <h2 className="font-display mt-2 text-2xl uppercase sm:text-3xl">
+                Full Counter Menu & Custom Cakes
+              </h2>
+            </div>
+            <motion.button
+              whileTap={PRESS_TAP}
+              onClick={onClose}
+              aria-label="Close full menu"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--card)] soft-card-shadow"
+            >
+              <X className="h-5 w-5" />
+            </motion.button>
+          </div>
+
+          {/* Interactive Tab Bar */}
+          <div className="mt-4 flex gap-1.5 rounded-full bg-[var(--surface)] p-1.5">
+            {[
+              { id: 'menu', label: 'Counter Menu (Tap to Add)', icon: ListFilter },
+              { id: 'custom', label: 'Custom Cake Studio (₹700+)', icon: Cake },
+            ].map((tab) => {
+              const active = activeTab === tab.id;
+              const Icon = tab.icon;
+              return (
+                <button
+                  key={tab.id}
+                  onClick={() => setActiveTab(tab.id)}
+                  className="relative flex min-h-[42px] flex-1 items-center justify-center gap-2 rounded-full px-3 text-xs font-bold transition"
+                >
+                  {active && (
+                    <motion.span
+                      layoutId="full-menu-tab-pill"
+                      transition={{ duration: 0.28, ease: EASE_OUT }}
+                      className="absolute inset-0 rounded-full bg-[#0E0C0E] shadow"
+                    />
+                  )}
+                  <Icon className={`relative z-10 h-4 w-4 ${active ? 'text-[#F2B400]' : ''}`} />
+                  <span className={`relative z-10 ${active ? 'text-white' : 'text-[var(--ink)]'}`}>
+                    {tab.label}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Scrollable Body */}
+        <div className="flex-1 overflow-y-auto px-5 py-5 sm:px-7">
+          <AnimatePresence mode="wait">
+            {activeTab === 'menu' ? (
+              <motion.div
+                key="tab-menu"
+                initial={prefersReduced ? {} : { opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={prefersReduced ? {} : { opacity: 0, y: -10 }}
+                transition={{ duration: 0.28, ease: EASE_OUT }}
+                className="space-y-4"
+              >
+                {/* Search + Veg/Non-Veg Pills */}
+                <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="relative flex-1">
+                    <Search className="pointer-events-none absolute top-1/2 left-4 h-4 w-4 -translate-y-1/2 text-[var(--ink-muted)]" />
+                    <input
+                      type="search"
+                      value={query}
+                      onChange={(e) => setQuery(e.target.value)}
+                      placeholder="Search Gulab Jamun cake, Kunafa jar, momos, ₹20 pastry..."
+                      className="min-h-[46px] w-full rounded-full bg-[var(--card)] pr-4 pl-10 text-sm font-medium text-[var(--ink)] soft-card-shadow placeholder:text-[var(--ink-muted)] focus:outline-2 focus:outline-[var(--accent)]"
+                    />
+                  </div>
+
+                  <div className="flex items-center gap-1 self-start rounded-full bg-[var(--surface)] p-1">
+                    {[
+                      { id: 'all', label: 'All' },
+                      { id: 'veg', label: 'Veg', dot: 'bg-emerald-600' },
+                      { id: 'nonveg', label: 'Non-Veg', dot: 'bg-red-600' },
+                    ].map((f) => (
+                      <button
+                        key={f.id}
+                        onClick={() => setDietFilter(f.id)}
+                        className={`flex min-h-[38px] items-center gap-1.5 rounded-full px-3.5 text-xs font-bold transition ${
+                          dietFilter === f.id ? 'bg-[#0E0C0E] text-white' : 'text-[var(--ink)]'
+                        }`}
+                      >
+                        {f.dot && <span className={`h-2 w-2 rounded-full ${f.dot}`} />}
+                        <span>{f.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Category Filter Chips */}
+                <div className="no-scrollbar flex gap-2 overflow-x-auto pb-1">
+                  {groupNames.map((gName) => {
+                    const active = selectedGroup === gName;
+                    return (
+                      <motion.button
+                        key={gName}
+                        whileTap={PRESS_TAP}
+                        onClick={() => setSelectedGroup(gName)}
+                        className={`min-h-[40px] shrink-0 rounded-full px-4 text-xs font-bold transition ${
+                          active
+                            ? 'bg-[#0E0C0E] text-white shadow-md'
+                            : 'bg-[var(--card)] text-[var(--ink)] soft-card-shadow'
+                        }`}
+                      >
+                        {gName}
+                      </motion.button>
+                    );
+                  })}
+                </div>
+
+                {/* Count Info */}
+                <p className="text-xs font-semibold text-[var(--ink-muted)]">
+                  Showing <span className="font-bold text-[var(--ink)]">{totalVisibleItems}</span>{' '}
+                  counter items — tap <span className="font-bold text-[var(--ink)]">+ Add</span> on
+                  any dish to build your WhatsApp order.
+                </p>
+
+                {/* Interactive Category Sections */}
+                {filteredGroups.length === 0 ? (
+                  <div className="rounded-[24px] bg-[var(--card)] p-8 text-center soft-card-shadow">
+                    <p className="font-display text-xl uppercase">No matching counter items</p>
+                    <button
+                      onClick={() => {
+                        setSelectedGroup('All');
+                        setDietFilter('all');
+                        setQuery('');
+                      }}
+                      className="mt-3 min-h-[42px] rounded-full bg-[#0E0C0E] px-5 text-xs font-bold text-white"
+                    >
+                      Show All Items
+                    </button>
+                  </div>
+                ) : (
+                  <div className="space-y-5 pb-4">
+                    {filteredGroups.map((group) => (
+                      <div key={group.group} className="space-y-2.5">
+                        <div className="flex items-center gap-3">
+                          <img
+                            src={group.thumb}
+                            alt=""
+                            className="h-9 w-9 rounded-full object-cover ring-2 ring-[var(--accent)]/40"
+                          />
+                          <div>
+                            <h3 className="font-display text-lg uppercase text-[var(--ink)]">
+                              {group.group}
+                            </h3>
+                            <p className="text-[11px] font-semibold text-[var(--ink-muted)]">
+                              {group.items.length} options
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="grid gap-2.5 sm:grid-cols-2">
+                          {group.items.map((item, idx) => {
+                            const qty = getQtyInTray(item.id);
+                            const flashing = justAddedId === item.id;
+                            return (
+                              <motion.div
+                                key={item.id}
+                                initial={prefersReduced ? {} : { opacity: 0, y: 8 }}
+                                animate={{ opacity: 1, y: 0 }}
+                                transition={{
+                                  duration: 0.28,
+                                  delay: Math.min(idx * 0.025, 0.2),
+                                  ease: EASE_OUT,
+                                }}
+                                className="flex items-center justify-between gap-3 rounded-[18px] bg-[var(--card)] p-3.5 soft-card-shadow transition hover:-translate-y-0.5"
+                              >
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-2">
+                                    <VegMark veg={item.veg} />
+                                    <span className="truncate text-sm font-bold text-[var(--ink)]">
+                                      {item.name}
+                                    </span>
+                                  </div>
+                                  <p className="mt-1 truncate text-[11px] text-[var(--ink-muted)]">
+                                    {item.note}
+                                  </p>
+                                </div>
+
+                                <div className="flex shrink-0 items-center gap-2.5">
+                                  <span className="font-display text-lg text-[var(--ink)]">
+                                    ₹{item.price}
+                                  </span>
+                                  <motion.button
+                                    whileTap={PRESS_TAP}
+                                    onClick={() => handleTapAdd(item, group)}
+                                    className={`flex min-h-[38px] items-center gap-1 rounded-full px-3.5 text-xs font-bold transition ${
+                                      flashing || qty > 0
+                                        ? 'bg-emerald-600 text-white'
+                                        : 'bg-[#0E0C0E] text-white hover:opacity-90'
+                                    }`}
+                                  >
+                                    {flashing ? (
+                                      <>
+                                        <Check className="h-3.5 w-3.5" />
+                                        <span>Added</span>
+                                      </>
+                                    ) : qty > 0 ? (
+                                      <>
+                                        <Plus className="h-3.5 w-3.5" />
+                                        <span>{qty}</span>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Plus className="h-3.5 w-3.5" />
+                                        <span>Add</span>
+                                      </>
+                                    )}
+                                  </motion.button>
+                                </div>
+                              </motion.div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </motion.div>
+            ) : (
+              <motion.div
+                key="tab-custom"
+                initial={prefersReduced ? {} : { opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={prefersReduced ? {} : { opacity: 0, y: -10 }}
+                transition={{ duration: 0.28, ease: EASE_OUT }}
+                className="space-y-5 pb-4"
+              >
+                {/* Live Preview Banner */}
+                <div className="relative overflow-hidden rounded-[24px] bg-[var(--luxury-card)] p-5 text-white shadow-xl">
+                  <div className="flex flex-wrap items-center justify-between gap-4">
+                    <div>
+                      <span className="rounded-full bg-[#F2B400] px-3 py-1 text-[10px] font-extrabold text-[#17120F] uppercase">
+                        Live Custom Cake Blueprint
+                      </span>
+                      <h3 className="font-serif-editorial mt-2 text-2xl font-bold sm:text-3xl">
+                        {selectedWeight.label} {cakeFlavor}
+                      </h3>
+                      <p className="mt-1 text-xs text-white/75">
+                        {occasion} · {dietary} · {selectedWeight.serves}
+                      </p>
+                      {customMsg.trim() && (
+                        <p className="font-hand mt-2 inline-block rounded-full bg-white/12 px-4 py-1 text-xl text-amber-200">
+                          “{customMsg.trim()}”
+                        </p>
+                      )}
+                    </div>
+                    <div className="text-right">
+                      <p className="text-[11px] font-semibold text-white/60 uppercase">
+                        Starts around
+                      </p>
+                      <RollingNumber
+                        value={selectedWeight.est}
+                        className="font-display text-4xl text-[#F2B400]"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Occasion Pills */}
+                <div>
+                  <p className="mb-2 text-xs font-bold tracking-wider text-[var(--ink-muted)] uppercase">
+                    1. Occasion
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {OCCASIONS.map((occ) => (
+                      <motion.button
+                        key={occ}
+                        whileTap={PRESS_TAP}
+                        onClick={() => setOccasion(occ)}
+                        className={`min-h-[42px] rounded-full px-4 text-xs font-bold transition ${
+                          occasion === occ
+                            ? 'bg-[#0E0C0E] text-white shadow'
+                            : 'bg-[var(--card)] text-[var(--ink)] soft-card-shadow'
+                        }`}
+                      >
+                        {occ}
+                      </motion.button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Weight Selector Cards */}
+                <div>
+                  <p className="mb-2 text-xs font-bold tracking-wider text-[var(--ink-muted)] uppercase">
+                    2. Cake Weight
+                  </p>
+                  <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                    {WEIGHTS.map((w, idx) => {
+                      const active = weightIdx === idx;
+                      return (
+                        <motion.button
+                          key={w.id}
+                          whileTap={PRESS_TAP}
+                          onClick={() => setWeightIdx(idx)}
+                          className={`rounded-[20px] p-3.5 text-left transition ${
+                            active
+                              ? 'bg-[#0E0C0E] text-white shadow-lg'
+                              : 'bg-[var(--card)] text-[var(--ink)] soft-card-shadow'
+                          }`}
+                        >
+                          <div className="text-sm font-bold">{w.label}</div>
+                          <div
+                            className={`text-[11px] ${
+                              active ? 'text-white/70' : 'text-[var(--ink-muted)]'
+                            }`}
+                          >
+                            {w.serves}
+                          </div>
+                          <div className="font-display mt-2 text-lg text-[#F2B400]">
+                            ~₹{w.est}
+                          </div>
+                        </motion.button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Popular Flavour Chips + Custom Input */}
+                <div>
+                  <p className="mb-2 text-xs font-bold tracking-wider text-[var(--ink-muted)] uppercase">
+                    3. Flavour & Style
+                  </p>
+                  <div className="mb-3 flex flex-wrap gap-2">
+                    {POPULAR_FLAVOURS.map((flav) => (
+                      <button
+                        key={flav}
+                        onClick={() => setCakeFlavor(flav)}
+                        className={`min-h-[38px] rounded-full px-3.5 text-xs font-bold transition ${
+                          cakeFlavor === flav
+                            ? 'bg-[#0E0C0E] text-white'
+                            : 'bg-[var(--surface)] text-[var(--ink)]'
+                        }`}
+                      >
+                        {flav}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <input
+                      type="text"
+                      maxLength={80}
+                      value={cakeFlavor}
+                      onChange={(e) => setCakeFlavor(e.target.value)}
+                      placeholder="Type custom flavour..."
+                      className="min-h-[46px] rounded-[16px] bg-[var(--card)] px-4 text-sm font-semibold text-[var(--ink)] soft-card-shadow focus:outline-2 focus:outline-[var(--accent)]"
+                    />
+                    <input
+                      type="text"
+                      maxLength={100}
+                      value={customMsg}
+                      onChange={(e) => setCustomMsg(e.target.value)}
+                      placeholder="Name / Message on cake..."
+                      className="font-hand min-h-[46px] rounded-[16px] bg-[var(--card)] px-4 text-xl text-[var(--ink)] soft-card-shadow placeholder:font-sans placeholder:text-xs placeholder:text-[var(--ink-muted)] focus:outline-2 focus:outline-[var(--accent)]"
+                    />
+                  </div>
+                </div>
+
+                {/* Dietary Segmented Pills */}
+                <div>
+                  <p className="mb-2 text-xs font-bold tracking-wider text-[var(--ink-muted)] uppercase">
+                    4. Dietary Preference
+                  </p>
+                  <div className="flex gap-1.5 rounded-full bg-[var(--surface)] p-1.5">
+                    {DIETARY_STYLES.map((d) => (
+                      <button
+                        key={d}
+                        onClick={() => setDietary(d)}
+                        className="relative min-h-[40px] flex-1 rounded-full text-xs font-bold transition"
+                      >
+                        {dietary === d && (
+                          <motion.span
+                            layoutId="custom-cake-diet-pill"
+                            transition={SPRING_POP}
+                            className="absolute inset-0 rounded-full bg-[#0E0C0E]"
+                          />
+                        )}
+                        <span
+                          className={`relative z-10 ${
+                            dietary === d ? 'text-white' : 'text-[var(--ink)]'
+                          }`}
+                        >
+                          {d}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Send Custom Cake Inquiry Actions */}
+                <div className="flex flex-col gap-2.5 pt-2 sm:flex-row">
+                  <a
+                    href={customCakeUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-full bg-emerald-600 px-5 text-xs font-bold text-white shadow-lg hover:bg-emerald-500"
+                  >
+                    <MessageCircle className="h-4 w-4" />
+                    <span>Send Inquiry & Reference Photo on WhatsApp</span>
+                  </a>
+                  <a
+                    href={`tel:+${STORE_INFO.phoneRaw}`}
+                    className="flex min-h-[48px] items-center justify-center gap-2 rounded-full bg-[var(--card)] px-5 text-xs font-bold text-[var(--ink)] soft-card-shadow"
+                  >
+                    <Phone className="h-4 w-4" />
+                    <span>Call {STORE_INFO.phoneDisplay}</span>
+                  </a>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+
+        {/* Sticky Bottom Tray Bar inside Modal whenever items are in Tray */}
+        <AnimatePresence>
+          {trayCount > 0 && activeTab === 'menu' && (
+            <motion.div
+              initial={{ y: 70, opacity: 0 }}
+              animate={{ y: 0, opacity: 1 }}
+              exit={{ y: 70, opacity: 0 }}
+              transition={{ duration: 0.3, ease: EASE_OUT }}
+              className="border-t border-black/10 bg-[var(--luxury-card)] px-5 py-3 text-white sm:px-7"
+            >
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[#F2B400] text-[#17120F]">
+                    <ShoppingBag className="h-4 w-4" />
+                  </span>
+                  <div>
+                    <p className="text-xs font-bold">
+                      {trayCount} {trayCount === 1 ? 'Item' : 'Items'} in Tray
+                    </p>
+                    <RollingNumber value={trayTotal} className="font-display text-lg text-[#F2B400]" />
+                  </div>
+                </div>
+                <motion.button
+                  whileTap={PRESS_TAP}
+                  onClick={() => {
+                    onClose();
+                    if (onOpenTray) onOpenTray();
+                  }}
+                  className="flex min-h-[42px] items-center gap-2 rounded-full bg-white px-5 text-xs font-extrabold text-[#0E0C0E] shadow-md"
+                >
+                  <span>Review & Send on WhatsApp</span>
+                  <ArrowRight className="h-4 w-4" />
+                </motion.button>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </motion.div>
+    </motion.div>
+  );
+}
