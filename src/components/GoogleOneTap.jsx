@@ -112,40 +112,21 @@ export default function GoogleOneTap({ user, onAuthChange, promptEnabled = true 
       <div className="relative">
         <button
           onClick={() => setMenuOpen((o) => !o)}
-          className="flex min-h-[40px] items-center gap-2 rounded-full border border-emerald-600/45 bg-emerald-500/12 py-1 pr-3 pl-1 text-xs font-bold text-[var(--ink)] shadow-sm transition hover:bg-emerald-500/20"
-          title={`Signed in as ${user.email}`}
-          aria-label={`Signed in as ${user.name}`}
+          className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--surface)] transition hover:opacity-85"
+          aria-label="Account options"
         >
-          <span className="relative shrink-0">
-            {user.picture ? (
-              <img
-                src={user.picture}
-                alt={user.name}
-                referrerPolicy="no-referrer"
-                className="h-7 w-7 rounded-full object-cover ring-2 ring-emerald-500"
-              />
-            ) : (
-              <span className="flex h-7 w-7 items-center justify-center rounded-full bg-emerald-600 text-[11px] font-extrabold text-white">
-                {(user.givenName || user.name || 'G')[0]}
-              </span>
-            )}
-            <span
-              aria-hidden="true"
-              className="absolute -right-0.5 -bottom-0.5 h-2.5 w-2.5 rounded-full bg-emerald-500 ring-2 ring-[var(--canvas)]"
+          {user.picture ? (
+            <img
+              src={user.picture}
+              alt="Account"
+              referrerPolicy="no-referrer"
+              className="h-8 w-8 rounded-full object-cover"
             />
-          </span>
-          <div className="hidden text-left sm:block">
-            <span className="block max-w-[115px] truncate leading-tight">
-              {user.givenName || user.name}
+          ) : (
+            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#0E0C0E] text-xs font-extrabold text-white">
+              {(user.givenName || user.name || 'G')[0]}
             </span>
-            <span className="block max-w-[115px] truncate text-[10px] font-medium text-[var(--ink-muted)] leading-tight">
-              {user.email}
-            </span>
-          </div>
-          <span className="max-w-[78px] truncate sm:hidden">
-            {user.givenName || user.name}
-          </span>
-          <CheckCircle2 className="hidden h-3.5 w-3.5 shrink-0 text-emerald-600 sm:block" />
+          )}
         </button>
 
         {menuOpen && (

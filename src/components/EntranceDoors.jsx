@@ -139,6 +139,7 @@ export default function EntranceDoors({ onComplete }) {
 
     const onTouchMove = (e) => {
       if (completedRef.current || touchStartYRef.current == null) return;
+      e.preventDefault();
       const dy = touchStartYRef.current - e.touches[0].clientY;
       touchStartYRef.current = e.touches[0].clientY;
       targetProgressRef.current = Math.max(0, Math.min(1, targetProgressRef.current + dy * 0.0032));
@@ -146,7 +147,7 @@ export default function EntranceDoors({ onComplete }) {
 
     window.addEventListener('wheel', onWheel, { passive: false });
     window.addEventListener('touchstart', onTouchStart, { passive: true });
-    window.addEventListener('touchmove', onTouchMove, { passive: true });
+    window.addEventListener('touchmove', onTouchMove, { passive: false });
 
     return () => {
       window.removeEventListener('wheel', onWheel);
