@@ -36,38 +36,41 @@ export function CinematicWelcomeBanner({ onExploreMenu, onOpenFullMenu }) {
           className="pointer-events-none absolute inset-3 rounded-[20px] border border-[#D1AE6E]/30"
         />
 
-        <div className="relative z-10 grid gap-6 p-6 sm:p-10 lg:grid-cols-12 lg:items-center">
+        <div className="relative z-10 grid gap-4 p-5 sm:gap-6 sm:p-10 lg:grid-cols-12 lg:items-center">
           <div className="lg:col-span-8">
-            <div className="inline-flex items-center gap-2 rounded-full border border-[#D1AE6E]/45 bg-black/45 px-3.5 py-1.5 text-[11px] font-bold tracking-wider text-[#F2B400] uppercase backdrop-blur-md">
+            <div className="inline-flex items-center gap-2 rounded-full border border-[#D1AE6E]/45 bg-black/45 px-3 py-1 text-[10px] font-bold tracking-wider text-[#F2B400] uppercase backdrop-blur-md sm:px-3.5 sm:py-1.5 sm:text-[11px]">
               <Sparkles className="h-3.5 w-3.5" />
               <span>Indian Bakers · Padmavathi Colony</span>
             </div>
 
-            <h2 className="font-serif-editorial mt-3 text-3xl leading-[1.08] font-bold text-white sm:text-5xl">
+            <h2 className="font-serif-editorial mt-2.5 text-2xl leading-[1.1] font-bold text-white sm:mt-3 sm:text-5xl">
               Freshly Baked Every Morning.{' '}
               <span className="text-[#F2B400] italic">Hot Bites Until Midnight.</span>
             </h2>
 
-            <p className="mt-3 max-w-2xl text-sm leading-relaxed text-white/80 sm:text-base">
+            <p className="mt-2 text-xs leading-relaxed text-white/80 sm:hidden">
+              14+ years of celebration cakes, ₹20 pastries, jars, rolls & midnight shakes.
+            </p>
+            <p className="mt-3 hidden max-w-2xl text-base leading-relaxed text-white/80 sm:block">
               14+ years of Mahbubnagar’s favourite celebration cakes, ₹20–₹25 counter pastries,
               loaded dessert jars, smoky tikka rolls, and thick shakes. Order straight to your
               table or doorstep via WhatsApp.
             </p>
 
-            <div className="mt-5 flex flex-wrap gap-3">
+            <div className="mt-4 flex flex-wrap gap-2.5 sm:mt-5 sm:gap-3">
               <motion.button
                 whileTap={PRESS_TAP}
                 onClick={onExploreMenu}
-                className="min-h-[46px] rounded-full bg-[#F2B400] px-6 text-xs font-extrabold tracking-wide text-[#17120F] uppercase shadow-lg transition hover:bg-[#ffc61a]"
+                className="min-h-[42px] rounded-full bg-[#F2B400] px-5 text-xs font-extrabold tracking-wide text-[#17120F] uppercase shadow-lg transition hover:bg-[#ffc61a] sm:min-h-[46px] sm:px-6"
               >
-                Explore Menu & Order
+                Explore Menu
               </motion.button>
               <motion.button
                 whileTap={PRESS_TAP}
                 onClick={onOpenFullMenu}
-                className="min-h-[46px] rounded-full border border-white/25 bg-white/10 px-5 text-xs font-bold text-white backdrop-blur-md transition hover:bg-white/20"
+                className="min-h-[42px] rounded-full border border-white/25 bg-white/10 px-4 text-xs font-bold text-white backdrop-blur-md transition hover:bg-white/20 sm:min-h-[46px] sm:px-5"
               >
-                Custom Cake Inquiry (₹700+)
+                Custom Cake (₹700+)
               </motion.button>
             </div>
           </div>

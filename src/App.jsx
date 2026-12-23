@@ -370,28 +370,31 @@ export default function App() {
 
       {/* Single-Row Solid Clean Top Header */}
       <header className="sticky top-0 z-30 border-b border-black/8 bg-[var(--canvas)]">
-        <div className="mx-auto flex max-w-[1200px] items-center justify-between gap-3 px-4 py-2.5">
+        <div className="mx-auto flex max-w-[1200px] items-center justify-between gap-2 px-3 py-2 sm:gap-3 sm:px-4 sm:py-2.5">
           {/* Brand with Real Chef Badge */}
           <button
             onClick={() => scrollToSection('hero-top', 'home')}
-            className="flex min-w-0 items-center gap-2.5 text-left"
+            className="flex min-w-0 items-center gap-2 text-left sm:gap-2.5"
           >
             <img
               src="/assets/cinematic/chef-badge.webp"
               alt="Indian Bakers Logo"
-              className="h-10 w-10 shrink-0 rounded-full bg-white p-0.5 object-contain shadow-sm ring-1 ring-black/10"
+              className="h-9 w-9 shrink-0 rounded-full bg-white p-0.5 object-contain shadow-sm ring-1 ring-black/10 sm:h-10 sm:w-10"
             />
             <div className="min-w-0">
-              <span className="font-display block truncate text-base leading-none uppercase text-[var(--ink)] sm:text-lg">
+              <span className="font-display block truncate text-sm leading-none uppercase text-[var(--ink)] sm:text-lg">
                 {STORE_INFO.name}
               </span>
-              <span className="mt-0.5 flex items-center gap-1.5 truncate text-[11px] font-semibold text-[var(--ink-muted)]">
+              <span className="mt-0.5 flex items-center gap-1 truncate text-[10px] font-semibold text-[var(--ink-muted)] sm:gap-1.5 sm:text-[11px]">
                 <span
                   className={`inline-block h-1.5 w-1.5 shrink-0 rounded-full ${
                     storeStatus.isOpen ? 'bg-emerald-500' : 'bg-amber-500'
                   }`}
                 />
-                <span className="truncate">{storeStatus.shortStatus} · Padmavathi Colony</span>
+                <span className="truncate">
+                  {storeStatus.shortStatus}
+                  <span className="hidden sm:inline"> · Padmavathi Colony</span>
+                </span>
               </span>
             </div>
           </button>
@@ -621,7 +624,7 @@ export default function App() {
             </div>
           </div>
 
-          {/* Product Grid */}
+          {/* Product Grid (2 columns on mobile so customers see 4 items at once!) */}
           {filteredProducts.length === 0 ? (
             <div className="mt-6 rounded-[24px] bg-[var(--card)] p-10 text-center soft-card-shadow">
               <p className="font-display text-2xl uppercase">No matching dishes found</p>
@@ -637,24 +640,24 @@ export default function App() {
               </button>
             </div>
           ) : (
-            <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+            <div className="mt-4 grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4">
               {filteredProducts.map((product, idx) => (
                 <motion.article
                   key={product.id}
-                  initial={prefersReduced ? { opacity: 0 } : { opacity: 0, y: 18 }}
+                  initial={prefersReduced ? { opacity: 0 } : { opacity: 0, y: 14 }}
                   whileInView={{ opacity: 1, y: 0 }}
-                  viewport={{ once: true, margin: '-30px' }}
+                  viewport={{ once: true, margin: '-20px' }}
                   transition={{
-                    duration: 0.45,
-                    delay: Math.min(idx * 0.04, 0.28),
+                    duration: 0.4,
+                    delay: Math.min(idx * 0.03, 0.24),
                     ease: EASE_OUT,
                   }}
                   onClick={() => setSelectedProduct(product)}
-                  className="group flex cursor-pointer flex-col justify-between rounded-[20px] bg-[var(--card)] p-3.5 soft-card-shadow transition-transform duration-200 hover:-translate-y-1"
+                  className="group flex cursor-pointer flex-col justify-between rounded-[18px] bg-[var(--card)] p-2.5 soft-card-shadow transition-transform duration-200 hover:-translate-y-1 sm:rounded-[20px] sm:p-3.5"
                 >
                   <div>
                     <div
-                      className="relative aspect-square overflow-hidden rounded-[16px]"
+                      className="relative aspect-square overflow-hidden rounded-[13px] sm:rounded-[16px]"
                       style={{
                         background: `radial-gradient(circle at 50% 45%, ${product.colourWorld.light}, ${product.colourWorld.dark})`,
                       }}
@@ -665,39 +668,41 @@ export default function App() {
                         loading="lazy"
                         className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
                       />
-                      <span className="absolute top-2.5 left-2.5 rounded-full bg-black/55 px-2.5 py-1 text-[10px] font-bold tracking-wider text-white uppercase backdrop-blur-md">
+                      <span className="absolute top-1.5 left-1.5 rounded-full bg-black/60 px-2 py-0.5 text-[9px] font-bold tracking-wider text-white uppercase backdrop-blur-md sm:top-2.5 sm:left-2.5 sm:px-2.5 sm:py-1 sm:text-[10px]">
                         {product.badge}
                       </span>
                       {!product.inStock && (
                         <div className="absolute inset-0 flex items-center justify-center bg-black/65">
-                          <span className="rounded-full bg-white px-4 py-1.5 text-xs font-bold text-[#0E0C0E] uppercase">
-                            Sold Out Today
+                          <span className="rounded-full bg-white px-3 py-1 text-[10px] font-bold text-[#0E0C0E] uppercase sm:px-4 sm:py-1.5 sm:text-xs">
+                            Sold Out
                           </span>
                         </div>
                       )}
                     </div>
 
-                    <div className="mt-3 flex items-center justify-between gap-2">
+                    <div className="mt-2 flex items-center justify-between gap-1.5 sm:mt-3">
                       <VegMark veg={product.veg} egglessOption={product.egglessOption} />
                       {product.bestseller && (
-                        <span className="text-[10px] font-extrabold tracking-wider text-[var(--accent)] uppercase">
+                        <span className="hidden text-[10px] font-extrabold tracking-wider text-[var(--accent)] uppercase sm:inline">
                           Popular
                         </span>
                       )}
                     </div>
-                    <h3 className="mt-1.5 text-base font-bold text-[var(--ink)]">{product.name}</h3>
-                    <p className="mt-1 line-clamp-1 text-xs text-[var(--ink-muted)]">
+                    <h3 className="mt-1.5 line-clamp-2 text-[13px] leading-snug font-bold text-[var(--ink)] sm:text-base">
+                      {product.name}
+                    </h3>
+                    <p className="mt-1 hidden line-clamp-1 text-xs text-[var(--ink-muted)] sm:block">
                       {product.oneLine}
                     </p>
                   </div>
 
-                  <div className="mt-4 flex items-center justify-between pt-1">
+                  <div className="mt-2.5 flex items-center justify-between pt-1 sm:mt-4">
                     <div>
-                      <span className="font-display text-2xl text-[var(--ink)]">
+                      <span className="font-display text-lg text-[var(--ink)] sm:text-2xl">
                         ₹{product.price}
                       </span>
                       {product.swiggyPrice > product.price && (
-                        <span className="ml-1.5 text-[11px] font-medium text-[var(--ink-muted)]">
+                        <span className="ml-1 hidden text-[11px] font-medium text-[var(--ink-muted)] sm:inline">
                           Direct
                         </span>
                       )}
@@ -708,14 +713,14 @@ export default function App() {
                       disabled={!product.inStock}
                       onClick={(e) => handleQuickPlus(e, product)}
                       aria-label={`Add ${product.name} to tray`}
-                      className={`flex h-11 w-11 items-center justify-center rounded-full text-white shadow-md transition hover:scale-105 disabled:opacity-35 ${
+                      className={`flex h-10 w-10 items-center justify-center rounded-full text-white shadow-md transition hover:scale-105 disabled:opacity-35 sm:h-11 sm:w-11 ${
                         justAddedId === product.id ? 'bg-emerald-600 scale-110' : 'bg-[#0E0C0E]'
                       }`}
                     >
                       {justAddedId === product.id ? (
-                        <Check className="h-5 w-5" />
+                        <Check className="h-4 w-4 sm:h-5 sm:w-5" />
                       ) : (
-                        <Plus className="h-5 w-5" />
+                        <Plus className="h-4 w-4 sm:h-5 sm:w-5" />
                       )}
                     </motion.button>
                   </div>

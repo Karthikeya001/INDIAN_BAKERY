@@ -29,7 +29,7 @@ export default function HeroStage({
     <section className="mx-auto max-w-[1200px] px-4 pt-3 pb-6 lg:pt-6">
       <div className="grid gap-7 lg:grid-cols-12 lg:items-start">
         {/* Left / Mobile Hero Colour Panel — sticky on Desktop */}
-        <div className="lg:sticky lg:top-24 lg:col-span-6">
+        <div className="min-w-0 lg:sticky lg:top-24 lg:col-span-6">
           <motion.div
             initial={prefersReduced ? { opacity: 0 } : { opacity: 0, scale: 0.96, y: 16 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
@@ -224,12 +224,13 @@ export default function HeroStage({
           </motion.div>
         </div>
 
-        {/* Right / Below Hero: Headline, Quick Actions, Last Added Row & Heritage */}
-        <div className="flex flex-col gap-5 lg:col-span-6 lg:pt-2">
+        {/* Right / Below Hero: Headline (desktop only — banner above handles mobile), Quick Actions & Compact Stats */}
+        <div className="flex min-w-0 flex-col gap-3.5 sm:gap-5 lg:col-span-6 lg:pt-2">
           <motion.div
             initial={prefersReduced ? { opacity: 0 } : { opacity: 0, y: 18 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.6, delay: 0.12, ease: EASE_OUT }}
+            className="hidden lg:block"
           >
             <span className="inline-flex items-center gap-2 rounded-full bg-[var(--surface)] px-3.5 py-1.5 text-xs font-semibold tracking-wider text-[var(--ink)] uppercase">
               {STORE_INFO.established} · {STORE_INFO.altName}
@@ -289,55 +290,63 @@ export default function HeroStage({
               )}
             </AnimatePresence>
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="grid grid-cols-2 gap-2.5 sm:gap-3">
               <motion.button
                 whileTap={PRESS_TAP}
                 onClick={onOpenBundle}
-                className="flex min-h-[50px] items-center justify-center gap-2 rounded-full bg-[#0E0C0E] px-6 py-3 text-sm font-bold text-white shadow-md transition hover:opacity-90"
+                className="flex min-h-[46px] items-center justify-center gap-1.5 rounded-full bg-[#0E0C0E] px-3 py-2.5 text-xs font-bold text-white shadow-md transition hover:opacity-90 sm:min-h-[50px] sm:gap-2 sm:px-6 sm:text-sm"
               >
-                <span>Build Combo & Save 20%</span>
-                <ArrowRight className="h-4 w-4" />
+                <span className="sm:hidden">Combos · Save 20%</span>
+                <span className="hidden sm:inline">Build Combo & Save 20%</span>
+                <ArrowRight className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
               </motion.button>
               <motion.button
                 whileTap={PRESS_TAP}
                 onClick={onOpenFullMenu}
-                className="flex min-h-[50px] items-center justify-center gap-2 rounded-full bg-[var(--card)] px-6 py-3 text-sm font-bold text-[var(--ink)] soft-card-shadow transition hover:opacity-90"
+                className="flex min-h-[46px] items-center justify-center gap-1.5 rounded-full bg-[var(--card)] px-3 py-2.5 text-xs font-bold text-[var(--ink)] soft-card-shadow transition hover:opacity-90 sm:min-h-[50px] sm:px-6 sm:text-sm"
               >
-                <span>Custom Cake & 305+ Menu</span>
+                <span className="sm:hidden">305+ Menu & Cakes</span>
+                <span className="hidden sm:inline">Custom Cake & 305+ Menu</span>
               </motion.button>
             </div>
           </motion.div>
 
-          {/* 4 Store Metrics (Real Verified Facts) */}
+          {/* 4 Store Metrics (Sleek single-row strip on mobile, full cards on desktop) */}
           <motion.div
             initial={prefersReduced ? { opacity: 0 } : { opacity: 0, y: 18 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.6, delay: 0.34, ease: EASE_OUT }}
-            className="grid grid-cols-2 gap-3 sm:grid-cols-4"
+            className="grid grid-cols-4 gap-1.5 sm:gap-3"
           >
             {STORE_INFO.stats.map((stat) => (
               <div
                 key={stat.label}
-                className="rounded-[20px] bg-[var(--card)] p-4 soft-card-shadow"
+                className="min-w-0 rounded-[14px] bg-[var(--card)] px-1.5 py-2.5 text-center soft-card-shadow sm:rounded-[20px] sm:p-4 sm:text-left"
               >
-                <div className="font-display text-2xl text-[var(--ink)]">{stat.value}</div>
-                <div className="mt-1 text-xs font-bold text-[var(--ink)]">{stat.label}</div>
-                <div className="text-[11px] text-[var(--ink-muted)]">{stat.sub}</div>
+                <div className="font-display text-base text-[var(--ink)] sm:text-2xl">
+                  {stat.value}
+                </div>
+                <div className="mt-0.5 text-[10px] leading-tight font-bold text-[var(--ink)] sm:mt-1 sm:text-xs">
+                  {stat.label}
+                </div>
+                <div className="hidden text-[11px] text-[var(--ink-muted)] sm:block">
+                  {stat.sub}
+                </div>
               </div>
             ))}
           </motion.div>
 
           {/* Quick Local Info Strip + Google Maps Link */}
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-[20px] bg-[var(--surface)] px-4 py-3 text-xs font-medium text-[var(--ink-muted)]">
-            <span>
-              <span className="font-bold text-[var(--ink)]">Visit Counter:</span>{' '}
-              {STORE_INFO.shortAddress} · {STORE_INFO.parking}
+          <div className="flex items-center justify-between gap-2 rounded-[16px] bg-[var(--surface)] px-3.5 py-2.5 text-[11px] font-medium text-[var(--ink-muted)] sm:rounded-[20px] sm:px-4 sm:py-3 sm:text-xs">
+            <span className="truncate">
+              <span className="font-bold text-[var(--ink)]">Visit:</span>{' '}
+              {STORE_INFO.shortAddress}
             </span>
             <a
               href={STORE_INFO.mapsUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 font-bold text-[var(--accent)] hover:underline"
+              className="inline-flex shrink-0 items-center gap-1 font-bold text-[var(--accent)] hover:underline"
             >
               <MapPin className="h-3.5 w-3.5" />
               <span>Directions</span>
