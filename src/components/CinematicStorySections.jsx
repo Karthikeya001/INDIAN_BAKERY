@@ -8,7 +8,12 @@ export function CinematicWelcomeBanner({ onExploreMenu, onOpenFullMenu }) {
   const prefersReduced = useReducedMotion();
 
   return (
-    <section className="mx-auto max-w-[1200px] px-4 pt-4 pb-2">
+    <motion.section
+      initial={prefersReduced ? false : { opacity: 0, y: 18, scale: 0.985 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      transition={{ duration: 0.65, delay: 0.06, ease: EASE_OUT }}
+      className="mx-auto max-w-[1200px] px-4 pt-4 pb-2"
+    >
       <div className="relative overflow-hidden rounded-[28px] bg-[#140F0C] text-white soft-card-shadow">
         {/* Background Ambient Steam Video settling 114% -> 100% */}
         <motion.div
@@ -38,26 +43,51 @@ export function CinematicWelcomeBanner({ onExploreMenu, onOpenFullMenu }) {
 
         <div className="relative z-10 grid gap-4 p-5 sm:gap-6 sm:p-10 lg:grid-cols-12 lg:items-center">
           <div className="lg:col-span-8">
-            <div className="inline-flex items-center gap-2 rounded-full border border-[#D1AE6E]/45 bg-black/45 px-3 py-1 text-[10px] font-bold tracking-wider text-[#F2B400] uppercase backdrop-blur-md sm:px-3.5 sm:py-1.5 sm:text-[11px]">
+            <motion.div
+              initial={prefersReduced ? false : { opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.5, delay: 0.14, ease: EASE_OUT }}
+              className="inline-flex items-center gap-2 rounded-full border border-[#D1AE6E]/45 bg-black/45 px-3 py-1 text-[10px] font-bold tracking-wider text-[#F2B400] uppercase backdrop-blur-md sm:px-3.5 sm:py-1.5 sm:text-[11px]"
+            >
               <Sparkles className="h-3.5 w-3.5" />
               <span>Indian Bakers · Padmavathi Colony</span>
-            </div>
+            </motion.div>
 
-            <h2 className="font-serif-editorial mt-2.5 text-2xl leading-[1.1] font-bold text-white sm:mt-3 sm:text-5xl">
+            <motion.h2
+              initial={prefersReduced ? false : { opacity: 0, y: 16 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.6, delay: 0.2, ease: EASE_OUT }}
+              className="font-serif-editorial mt-2.5 text-2xl leading-[1.1] font-bold text-white sm:mt-3 sm:text-5xl"
+            >
               Freshly Baked Every Morning.{' '}
               <span className="text-[#F2B400] italic">Hot Bites Until Midnight.</span>
-            </h2>
+            </motion.h2>
 
-            <p className="mt-2 text-xs leading-relaxed text-white/80 sm:hidden">
+            <motion.p
+              initial={prefersReduced ? false : { opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.55, delay: 0.28, ease: EASE_OUT }}
+              className="mt-2 text-xs leading-relaxed text-white/80 sm:hidden"
+            >
               14+ years of celebration cakes, ₹20 pastries, jars, rolls & midnight shakes.
-            </p>
-            <p className="mt-3 hidden max-w-2xl text-base leading-relaxed text-white/80 sm:block">
+            </motion.p>
+            <motion.p
+              initial={prefersReduced ? false : { opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.55, delay: 0.28, ease: EASE_OUT }}
+              className="mt-3 hidden max-w-2xl text-base leading-relaxed text-white/80 sm:block"
+            >
               14+ years of Mahbubnagar’s favourite celebration cakes, ₹20–₹25 counter pastries,
               loaded dessert jars, smoky tikka rolls, and thick shakes. Order straight to your
               table or doorstep via WhatsApp.
-            </p>
+            </motion.p>
 
-            <div className="mt-4 flex flex-wrap gap-2.5 sm:mt-5 sm:gap-3">
+            <motion.div
+              initial={prefersReduced ? false : { opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.55, delay: 0.35, ease: EASE_OUT }}
+              className="mt-4 flex flex-wrap gap-2.5 sm:mt-5 sm:gap-3"
+            >
               <motion.button
                 whileTap={PRESS_TAP}
                 onClick={onExploreMenu}
@@ -72,11 +102,16 @@ export function CinematicWelcomeBanner({ onExploreMenu, onOpenFullMenu }) {
               >
                 Custom Cake (₹700+)
               </motion.button>
-            </div>
+            </motion.div>
           </div>
 
           {/* Right Badge & Twilight Preview */}
-          <div className="hidden lg:col-span-4 lg:flex lg:justify-end">
+          <motion.div
+            initial={prefersReduced ? false : { opacity: 0, x: 18 }}
+            animate={{ opacity: 1, x: 0 }}
+            transition={{ duration: 0.65, delay: 0.26, ease: EASE_OUT }}
+            className="hidden lg:col-span-4 lg:flex lg:justify-end"
+          >
             <div className="overflow-hidden rounded-[22px] border border-[#D1AE6E]/40 bg-black/50 p-2 backdrop-blur-md">
               <img
                 src="/assets/cinematic/twilight-front.webp"
@@ -87,10 +122,10 @@ export function CinematicWelcomeBanner({ onExploreMenu, onOpenFullMenu }) {
                 Beside Himalayan Restaurant · Hyderabad Rd
               </p>
             </div>
-          </div>
+          </motion.div>
         </div>
       </div>
-    </section>
+    </motion.section>
   );
 }
 

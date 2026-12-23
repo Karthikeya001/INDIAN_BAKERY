@@ -109,6 +109,8 @@ export default function App() {
   const [flyingItem, setFlyingItem] = useState(null);
   const [user, setUser] = useState(null);
   const [signInGateOpen, setSignInGateOpen] = useState(false);
+  const [introCooldown, setIntroCooldown] = useState(false);
+  const [entranceSeq, setEntranceSeq] = useState(0);
   const pendingWhatsAppRef = useRef(null);
 
   const openWhatsAppProtected = useCallback(
@@ -210,6 +212,7 @@ export default function App() {
   useEffect(() => {
     const isLocked =
       (showEntrance && !prefersReduced) ||
+      introCooldown ||
       Boolean(selectedProduct) ||
       bundleOpen ||
       orderModalOpen ||
@@ -232,6 +235,7 @@ export default function App() {
     };
   }, [
     showEntrance,
+    introCooldown,
     prefersReduced,
     selectedProduct,
     bundleOpen,
@@ -240,9 +244,35 @@ export default function App() {
     signInGateOpen,
   ]);
 
+  useEffect(() => {
+    if (!introCooldown) return;
+    window.scrollTo({ top: 0, behavior: 'auto' });
+    const swallowScroll = (e) => {
+      e.preventDefault();
+    };
+    window.addEventListener('wheel', swallowScroll, { passive: false });
+    window.addEventListener('touchmove', swallowScroll, { passive: false });
+    const timer = setTimeout(() => {
+      window.scrollTo({ top: 0, behavior: 'auto' });
+      setIntroCooldown(false);
+    }, 550);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('wheel', swallowScroll);
+      window.removeEventListener('touchmove', swallowScroll);
+    };
+  }, [introCooldown]);
+
   const handleCompleteEntrance = useCallback(() => {
     setShowEntrance(false);
+    setIntroCooldown(true);
+    setEntranceSeq((s) => s + 1);
     window.scrollTo({ top: 0, behavior: 'auto' });
+  }, []);
+
+  const handleOpenEntrance = useCallback(() => {
+    window.scrollTo({ top: 0, behavior: 'auto' });
+    setShowEntrance(true);
   }, []);
 
   const spotlightProducts = useMemo(() => {
@@ -403,7 +433,13 @@ export default function App() {
       </AnimatePresence>
 
       {/* Single-Row Solid Clean Top Header */}
-      <header className="sticky top-0 z-30 border-b border-black/8 bg-[var(--canvas)]">
+      <motion.header
+        key={`hdr-${entranceSeq}`}
+        initial={prefersReduced ? false : { y: -18, opacity: 0 }}
+        animate={{ y: 0, opacity: 1 }}
+        transition={{ duration: 0.55, ease: EASE_OUT }}
+        className="sticky top-0 z-30 border-b border-black/8 bg-[var(--canvas)]"
+      >
         <div className="mx-auto flex max-w-[1200px] items-center justify-between gap-2 px-3 py-2 sm:gap-3 sm:px-4 sm:py-2.5">
           {/* Brand with Real Chef Badge */}
           <button
@@ -489,7 +525,7 @@ export default function App() {
             {!prefersReduced && (
               <motion.button
                 whileTap={PRESS_TAP}
-                onClick={() => setShowEntrance(true)}
+                onClick={handleOpenEntrance}
                 title="Replay Door Entrance"
                 className="hidden min-h-[42px] items-center gap-1.5 rounded-full bg-[var(--surface)] px-3.5 text-xs font-bold text-[var(--ink)] transition hover:opacity-85 sm:inline-flex"
               >
@@ -525,18 +561,25 @@ export default function App() {
           style={{ scaleX: scrollYProgress, transformOrigin: '0% 50%' }}
           className="h-[2px] w-full bg-gradient-to-r from-[#A8864A] via-[#F2B400] to-[#A8864A]"
         />
-      </header>
+      </motion.header>
 
       {/* Main Content */}
       <main id="hero-top">
         {/* Cinematic Steaming Table Hero Banner */}
         <CinematicWelcomeBanner
+          key={`welcome-${entranceSeq}`}
           onExploreMenu={() => scrollToSection('browse-menu', 'menu')}
           onOpenFullMenu={() => setFullMenuOpen(true)}
         />
 
         {/* Compact Theme / Mood Switcher Bar (Cleanly in page flow, keeping header slim) */}
-        <div className="mx-auto flex max-w-[1200px] flex-wrap items-center justify-between gap-2 px-4 pt-3">
+        <motion.div
+          key={`mood-${entranceSeq}`}
+          initial={prefersReduced ? false : { opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.5, delay: 0.14, ease: EASE_OUT }}
+          className="mx-auto flex max-w-[1200px] flex-wrap items-center justify-between gap-2 px-4 pt-3"
+        >
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[var(--ink-muted)] uppercase">
               <Palette className="h-3.5 w-3.5" />
@@ -559,17 +602,18 @@ export default function App() {
 
           {!prefersReduced && (
             <button
-              onClick={() => setShowEntrance(true)}
+              onClick={handleOpenEntrance}
               className="inline-flex items-center gap-1 rounded-full bg-[var(--surface)] px-3 py-1.5 text-[11px] font-bold text-[var(--ink)] sm:hidden"
             >
               <DoorOpen className="h-3.5 w-3.5 text-[var(--accent)]" />
               <span>Replay Door Intro</span>
             </button>
           )}
-        </div>
+        </motion.div>
 
         {/* Interactive Dish Spotlight Stage (Floating Cut-outs & Colour Worlds) */}
         <HeroStage
+          key={`stage-${entranceSeq}`}
           spotlightProducts={spotlightProducts}
           activeHeroIdx={activeHeroIdx}
           setActiveHeroIdx={setActiveHeroIdx}

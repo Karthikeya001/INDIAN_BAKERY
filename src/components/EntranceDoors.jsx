@@ -109,12 +109,12 @@ export default function EntranceDoors({ onComplete }) {
         progressRef.current = targetProgressRef.current;
       }
 
-      if (progressRef.current >= 0.9 && !completedRef.current) {
+      if (progressRef.current >= 0.94 && !completedRef.current) {
         completedRef.current = true;
         setEntering(true);
         setTimeout(() => {
           onComplete();
-        }, 280);
+        }, 320);
       }
       rafId = requestAnimationFrame(tick);
     };
@@ -127,8 +127,9 @@ export default function EntranceDoors({ onComplete }) {
     if (prefersReduced) return;
 
     const onWheel = (e) => {
-      if (completedRef.current) return;
       e.preventDefault();
+      e.stopPropagation();
+      if (completedRef.current) return;
       const delta = e.deltaY * 0.0024;
       targetProgressRef.current = Math.max(0, Math.min(1, targetProgressRef.current + delta));
     };
@@ -138,8 +139,9 @@ export default function EntranceDoors({ onComplete }) {
     };
 
     const onTouchMove = (e) => {
-      if (completedRef.current || touchStartYRef.current == null) return;
       e.preventDefault();
+      e.stopPropagation();
+      if (completedRef.current || touchStartYRef.current == null) return;
       const dy = touchStartYRef.current - e.touches[0].clientY;
       touchStartYRef.current = e.touches[0].clientY;
       targetProgressRef.current = Math.max(0, Math.min(1, targetProgressRef.current + dy * 0.0032));
@@ -178,7 +180,7 @@ export default function EntranceDoors({ onComplete }) {
       initial={{ opacity: 1 }}
       animate={{ opacity: entering && progressPct >= 95 ? 0 : 1 }}
       transition={{ duration: 0.45, ease: EASE_OUT }}
-      className="fixed inset-0 z-[70] overflow-hidden bg-[#120D0A] text-white select-none"
+      className="fixed inset-0 z-[70] touch-none overflow-hidden bg-[#120D0A] text-white select-none"
       role="dialog"
       aria-modal="true"
       aria-label="Welcome to Indian Bakers"
