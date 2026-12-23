@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion, useScroll } from 'framer-motion';
 import {
   ArrowRight,
@@ -35,6 +35,7 @@ import CustomMenuModal from './components/CustomMenuModal';
 import RollingNumber from './components/RollingNumber';
 import VegMark from './components/VegMark';
 import GoogleOneTap from './components/GoogleOneTap';
+import SignInGateModal from './components/SignInGateModal';
 
 const THEMES = [
   { id: 'bakers', label: 'Indian Bakers' },
@@ -107,6 +108,37 @@ export default function App() {
   const [orderSummary, setOrderSummary] = useState(null);
   const [flyingItem, setFlyingItem] = useState(null);
   const [user, setUser] = useState(null);
+  const [signInGateOpen, setSignInGateOpen] = useState(false);
+  const pendingWhatsAppRef = useRef(null);
+
+  const openWhatsAppProtected = useCallback(
+    (urlOrBuilder) => {
+      const getUrl = typeof urlOrBuilder === 'function' ? urlOrBuilder : () => urlOrBuilder;
+      if (!user) {
+        pendingWhatsAppRef.current = getUrl;
+        setSignInGateOpen(true);
+        return;
+      }
+      const url = getUrl(user);
+      if (url) {
+        window.open(url, '_blank', 'noopener,noreferrer');
+      }
+    },
+    [user]
+  );
+
+  const handleGateSignedIn = useCallback((verifiedUser) => {
+    setUser(verifiedUser);
+    setSignInGateOpen(false);
+    const pending = pendingWhatsAppRef.current;
+    pendingWhatsAppRef.current = null;
+    if (pending) {
+      const url = pending(verifiedUser);
+      if (url) {
+        window.open(url, '_blank', 'noopener,noreferrer');
+      }
+    }
+  }, []);
 
   // Restore server-verified HttpOnly session on load (never trusts localStorage)
   useEffect(() => {
@@ -762,7 +794,7 @@ export default function App() {
         </section>
 
         {/* From the Kitchen + Inside Counter + Evening Invitation */}
-        <KitchenAndEveningSection />
+        <KitchenAndEveningSection onRequireWhatsApp={openWhatsAppProtected} user={user} />
 
         {/* Verified Store Highlights & Direct Contact */}
         <section className="mx-auto max-w-[1200px] px-4 py-4">
@@ -827,15 +859,13 @@ export default function App() {
               </div>
             </div>
             <div className="flex flex-wrap gap-2.5">
-              <a
-                href={`https://wa.me/${STORE_INFO.whatsappNumber}`}
-                target="_blank"
-                rel="noopener noreferrer"
+              <button
+                onClick={() => openWhatsAppProtected(`https://wa.me/${STORE_INFO.whatsappNumber}`)}
                 className="flex min-h-[44px] items-center gap-2 rounded-full bg-emerald-600 px-5 text-xs font-bold text-white hover:bg-emerald-500"
               >
                 <MessageCircle className="h-4 w-4" />
-                <span>WhatsApp +91 96666 69169</span>
-              </a>
+                <span>{user ? 'WhatsApp +91 96666 69169' : 'Sign in & Order on WhatsApp'}</span>
+              </button>
               <a
                 href={STORE_INFO.mapsUrl}
                 target="_blank"
@@ -1013,6 +1043,7 @@ export default function App() {
             onUpdateQty={handleUpdateQty}
             onAddProduct={(item) => handleAddToCart(item)}
             onClearCart={() => setCart([])}
+            onRequestWhatsApp={openWhatsAppProtected}
             onClose={() => setBundleOpen(false)}
             onProceedToOrder={(summary) => {
               setOrderSummary(summary);
@@ -1029,6 +1060,7 @@ export default function App() {
             orderSummary={orderSummary}
             cart={cart}
             user={user}
+            onRequestWhatsApp={openWhatsAppProtected}
             onClose={() => setOrderModalOpen(false)}
             onResetOrder={() => {
               setCart([]);
@@ -1043,9 +1075,23 @@ export default function App() {
         {fullMenuOpen && (
           <CustomMenuModal
             cart={cart}
+            user={user}
             onAddToCart={(item) => handleAddToCart(item)}
+            onRequestWhatsApp={openWhatsAppProtected}
             onOpenTray={() => setBundleOpen(true)}
             onClose={() => setFullMenuOpen(false)}
+          />
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {signInGateOpen && (
+          <SignInGateModal
+            onClose={() => {
+              pendingWhatsAppRef.current = null;
+              setSignInGateOpen(false);
+            }}
+            onSignedIn={handleGateSignedIn}
           />
         )}
       </AnimatePresence>

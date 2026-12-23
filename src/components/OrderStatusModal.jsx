@@ -14,7 +14,14 @@ const BURST_ANGLES = [
   { x: 80, y: -150, rot: -18 },
 ];
 
-export default function OrderStatusModal({ orderSummary, cart, user, onClose, onResetOrder }) {
+export default function OrderStatusModal({
+  orderSummary,
+  cart,
+  user,
+  onRequestWhatsApp,
+  onClose,
+  onResetOrder,
+}) {
   const prefersReduced = useReducedMotion();
   const [customerName, setCustomerName] = useState(
     orderSummary?.customerName || user?.name || 'Aarav'
@@ -245,15 +252,17 @@ export default function OrderStatusModal({ orderSummary, cart, user, onClose, on
           </motion.button>
 
           <div className="flex w-full gap-2.5">
-            <a
-              href={whatsappConfirmUrl}
-              target="_blank"
-              rel="noopener noreferrer"
+            <button
+              onClick={() =>
+                onRequestWhatsApp
+                  ? onRequestWhatsApp(whatsappConfirmUrl)
+                  : window.open(whatsappConfirmUrl, '_blank', 'noopener,noreferrer')
+              }
               className="flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-full bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-emerald-500"
             >
               <MessageCircle className="h-4 w-4" />
-              <span>Send Ticket via WhatsApp</span>
-            </a>
+              <span>{user ? 'Send Ticket via WhatsApp' : 'Sign in & Send via WhatsApp'}</span>
+            </button>
             {confirmed && (
               <button
                 onClick={onResetOrder}

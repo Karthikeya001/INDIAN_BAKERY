@@ -35,7 +35,14 @@ const POPULAR_FLAVOURS = [
   'Exotic Fresh Fruit',
 ];
 
-export default function CustomMenuModal({ cart = [], onAddToCart, onOpenTray, onClose }) {
+export default function CustomMenuModal({
+  cart = [],
+  user,
+  onAddToCart,
+  onRequestWhatsApp,
+  onOpenTray,
+  onClose,
+}) {
   const prefersReduced = useReducedMotion();
   const [activeTab, setActiveTab] = useState('menu'); // 'menu' | 'custom'
   const [selectedGroup, setSelectedGroup] = useState('All');
@@ -534,15 +541,21 @@ export default function CustomMenuModal({ cart = [], onAddToCart, onOpenTray, on
 
                 {/* Send Custom Cake Inquiry Actions */}
                 <div className="flex flex-col gap-2.5 pt-2 sm:flex-row">
-                  <a
-                    href={customCakeUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
+                  <button
+                    onClick={() =>
+                      onRequestWhatsApp
+                        ? onRequestWhatsApp(customCakeUrl)
+                        : window.open(customCakeUrl, '_blank', 'noopener,noreferrer')
+                    }
                     className="flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-full bg-emerald-600 px-5 text-xs font-bold text-white shadow-lg hover:bg-emerald-500"
                   >
                     <MessageCircle className="h-4 w-4" />
-                    <span>Send Inquiry & Reference Photo on WhatsApp</span>
-                  </a>
+                    <span>
+                      {user
+                        ? 'Send Inquiry & Reference Photo on WhatsApp'
+                        : 'Sign in with Google & Send Inquiry'}
+                    </span>
+                  </button>
                   <a
                     href={`tel:+${STORE_INFO.phoneRaw}`}
                     className="flex min-h-[48px] items-center justify-center gap-2 rounded-full bg-[var(--card)] px-5 text-xs font-bold text-[var(--ink)] soft-card-shadow"

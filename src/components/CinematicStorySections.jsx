@@ -91,7 +91,7 @@ export function CinematicWelcomeBanner({ onExploreMenu, onOpenFullMenu }) {
   );
 }
 
-export function KitchenAndEveningSection() {
+export function KitchenAndEveningSection({ onRequireWhatsApp, user }) {
   const prefersReduced = useReducedMotion();
 
   return (
@@ -211,15 +211,16 @@ export function KitchenAndEveningSection() {
               {STORE_INFO.shortAddress} · Free street parking outside
             </p>
             <div className="mt-3 flex flex-wrap gap-2">
-              <a
-                href={`https://wa.me/${STORE_INFO.whatsappNumber}`}
-                target="_blank"
-                rel="noopener noreferrer"
+              <button
+                onClick={() =>
+                  onRequireWhatsApp &&
+                  onRequireWhatsApp(`https://wa.me/${STORE_INFO.whatsappNumber}`)
+                }
                 className="flex min-h-[40px] items-center gap-1.5 rounded-full bg-emerald-600 px-4 text-xs font-bold text-white hover:bg-emerald-500"
               >
                 <MessageCircle className="h-3.5 w-3.5" />
-                <span>WhatsApp Order</span>
-              </a>
+                <span>{user ? 'WhatsApp Order' : 'Sign in & WhatsApp'}</span>
+              </button>
               <a
                 href={STORE_INFO.mapsUrl}
                 target="_blank"

@@ -1,11 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { LogOut, UserCheck } from 'lucide-react';
+import { CheckCircle2, LogOut, ShieldCheck } from 'lucide-react';
 
 const GOOGLE_CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID || '';
 
 /**
  * Google One Tap Sign-In backed by server-verified HttpOnly signed cookies (/api/auth/*).
- * Never stores tokens in localStorage or trusts client-decoded JWTs.
+ * Always visible in the header (desktop + mobile) with clear signed-in indicator.
  */
 export default function GoogleOneTap({ user, onAuthChange, promptEnabled = true }) {
   const buttonRef = useRef(null);
@@ -13,7 +13,6 @@ export default function GoogleOneTap({ user, onAuthChange, promptEnabled = true 
   const [statusError, setStatusError] = useState('');
   const [signingIn, setSigningIn] = useState(false);
 
-  // Initialize Google Identity Services when client ID is configured & user is signed out
   useEffect(() => {
     if (!GOOGLE_CLIENT_ID || user) return;
 
@@ -104,7 +103,6 @@ export default function GoogleOneTap({ user, onAuthChange, promptEnabled = true 
     onAuthChange(null);
   };
 
-  // Hide gracefully when no Client ID has been configured yet
   if (!GOOGLE_CLIENT_ID) {
     return null;
   }
@@ -114,33 +112,46 @@ export default function GoogleOneTap({ user, onAuthChange, promptEnabled = true 
       <div className="relative">
         <button
           onClick={() => setMenuOpen((o) => !o)}
-          className="flex min-h-[40px] items-center gap-2 rounded-full bg-[var(--surface)] py-1 pr-3 pl-1 text-xs font-bold text-[var(--ink)] transition hover:opacity-90"
-          title={user.email}
+          className="flex min-h-[40px] items-center gap-2 rounded-full border border-emerald-600/45 bg-emerald-500/12 py-1 pr-3 pl-1 text-xs font-bold text-[var(--ink)] shadow-sm transition hover:bg-emerald-500/20"
+          title={`Signed in as ${user.email}`}
+          aria-label={`Signed in as ${user.name}`}
         >
-          {user.picture ? (
-            <img
-              src={user.picture}
-              alt=""
-              referrerPolicy="no-referrer"
-              className="h-7 w-7 rounded-full object-cover"
+          <span className="relative shrink-0">
+            {user.picture ? (
+              <img
+                src={user.picture}
+                alt={user.name}
+                referrerPolicy="no-referrer"
+                className="h-7 w-7 rounded-full object-cover ring-2 ring-emerald-500"
+              />
+            ) : (
+              <span className="flex h-7 w-7 items-center justify-center rounded-full bg-emerald-600 text-[11px] font-extrabold text-white">
+                {(user.givenName || user.name || 'G')[0]}
+              </span>
+            )}
+            <span
+              aria-hidden="true"
+              className="absolute -right-0.5 -bottom-0.5 h-2.5 w-2.5 rounded-full bg-emerald-500 ring-2 ring-[var(--canvas)]"
             />
-          ) : (
-            <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[#0E0C0E] text-[11px] font-bold text-white">
-              {(user.givenName || 'G')[0]}
-            </span>
-          )}
-          <span className="hidden max-w-[90px] truncate sm:inline">{user.givenName}</span>
+          </span>
+          <span className="max-w-[85px] truncate sm:max-w-[120px]">
+            {user.givenName || user.name}
+          </span>
+          <CheckCircle2 className="hidden h-3.5 w-3.5 shrink-0 text-emerald-600 sm:block" />
         </button>
 
         {menuOpen && (
-          <div className="absolute right-0 z-50 mt-2 w-56 rounded-[18px] bg-[var(--card)] p-3 text-left soft-card-shadow">
-            <div className="flex items-center gap-2 border-b border-black/8 pb-2.5">
-              <UserCheck className="h-4 w-4 shrink-0 text-emerald-600" />
+          <div className="absolute right-0 z-50 mt-2 w-64 rounded-[20px] bg-[var(--card)] p-3.5 text-left soft-card-shadow">
+            <div className="flex items-start gap-2.5 border-b border-black/10 pb-3">
+              <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
               <div className="min-w-0">
-                <p className="truncate text-xs font-bold text-[var(--ink)]">{user.name}</p>
+                <p className="text-[10px] font-extrabold tracking-wider text-emerald-600 uppercase">
+                  Signed in with Google
+                </p>
+                <p className="mt-0.5 truncate text-xs font-bold text-[var(--ink)]">{user.name}</p>
                 <p className="truncate text-[11px] text-[var(--ink-muted)]">{user.email}</p>
                 {user.isOwner && (
-                  <span className="mt-1 inline-block rounded-full bg-[#F2B400] px-2 py-0.5 text-[10px] font-extrabold text-[#17120F] uppercase">
+                  <span className="mt-1.5 inline-block rounded-full bg-[#F2B400] px-2 py-0.5 text-[10px] font-extrabold text-[#17120F] uppercase">
                     Verified Owner
                   </span>
                 )}
@@ -148,7 +159,7 @@ export default function GoogleOneTap({ user, onAuthChange, promptEnabled = true 
             </div>
             <button
               onClick={handleSignOut}
-              className="mt-2 flex min-h-[38px] w-full items-center gap-2 rounded-[12px] px-2.5 text-xs font-bold text-red-600 transition hover:bg-red-500/10"
+              className="mt-2.5 flex min-h-[40px] w-full items-center gap-2 rounded-[12px] px-2.5 text-xs font-bold text-red-600 transition hover:bg-red-500/10"
             >
               <LogOut className="h-3.5 w-3.5" />
               <span>Sign out</span>
@@ -160,15 +171,18 @@ export default function GoogleOneTap({ user, onAuthChange, promptEnabled = true 
   }
 
   return (
-    <div className="flex items-center gap-1.5">
+    <div className="relative flex items-center gap-1.5">
       <div
         ref={buttonRef}
-        className={`hidden sm:block ${signingIn ? 'opacity-60 pointer-events-none' : ''}`}
+        className={`flex items-center ${signingIn ? 'pointer-events-none opacity-60' : ''}`}
       />
       {statusError && (
-        <span className="sr-only" role="alert">
+        <div
+          role="alert"
+          className="absolute top-12 right-0 z-50 w-60 rounded-[14px] bg-red-600 px-3 py-2 text-[11px] font-bold text-white shadow-xl"
+        >
           {statusError}
-        </span>
+        </div>
       )}
     </div>
   );

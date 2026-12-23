@@ -1,6 +1,6 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { motion, useReducedMotion } from 'framer-motion';
-import { AlertCircle, ArrowRight, Check, Copy, MessageCircle, Minus, Plus, Ticket, Trash2, X } from 'lucide-react';
+import { AlertCircle, ArrowRight, Check, CheckCircle2, Copy, Lock, MessageCircle, Minus, Plus, Ticket, Trash2, X } from 'lucide-react';
 import { STORE_INFO } from '../data/bakeryData';
 import { EASE_OUT, PRESS_TAP } from '../utils/motion';
 import RollingNumber from './RollingNumber';
@@ -23,6 +23,7 @@ export default function BundleBuilderModal({
   onUpdateQty,
   onAddProduct,
   onClearCart,
+  onRequestWhatsApp,
   onClose,
   onProceedToOrder,
 }) {
@@ -32,6 +33,12 @@ export default function BundleBuilderModal({
 
   // Required customer details for WhatsApp order (auto-filled if signed in via Google One Tap)
   const [customerName, setCustomerName] = useState(user?.name || '');
+
+  useEffect(() => {
+    if (user?.name && !customerName) {
+      setCustomerName(user.name);
+    }
+  }, [user, customerName]);
   const [tableNumber, setTableNumber] = useState('');
   const [deliveryAddress, setDeliveryAddress] = useState('');
   const [orderNote, setOrderNote] = useState('');
@@ -70,7 +77,8 @@ export default function BundleBuilderModal({
 
   const isStoreOpen = storeStatus?.isOpen !== false;
 
-  const buildOrderMessage = () => {
+  const buildOrderMessage = (verifiedUser = user) => {
+    const finalName = customerName.trim() || verifiedUser?.name || 'Customer';
     const locationLine =
       orderMode === 'Dine-In'
         ? `Table / Counter #: ${tableNumber.trim() || 'Counter'}`
@@ -90,15 +98,16 @@ export default function BundleBuilderModal({
         ? `\nSubtotal: ₹${subtotal}\nRequested Combo Tier (${discountPct}%, subject to counter confirmation): -₹${subtotal - discountedTotal}`
         : '';
 
-    return `Hi INDIAN BAKERY! New *${orderMode}* order from *${customerName.trim() || 'Customer'}*:\n\n${lines.join(
+    return `Hi INDIAN BAKERY! New *${orderMode}* order from *${finalName}*:\n\n${lines.join(
       '\n'
     )}${discountLine}\n*Total: ₹${discountedTotal}*\n${locationLine}${
       orderNote.trim() ? `\nNote: ${orderNote.trim()}` : ''
     }\n\n_(Please confirm availability & prep time on WhatsApp)_`;
   };
 
-  const validateAndBuildWhatsAppUrl = () => {
-    if (!customerName.trim()) {
+  const validateAndBuildWhatsAppUrl = (verifiedUser = user) => {
+    const effectiveName = customerName.trim() || verifiedUser?.name || '';
+    if (!effectiveName) {
       setFormError('Please enter your name so the counter knows whose order this is.');
       return null;
     }
@@ -112,7 +121,7 @@ export default function BundleBuilderModal({
     }
     setFormError('');
     return `https://wa.me/${STORE_INFO.whatsappNumber}?text=${encodeURIComponent(
-      buildOrderMessage()
+      buildOrderMessage(verifiedUser)
     )}`;
   };
 
@@ -129,7 +138,23 @@ export default function BundleBuilderModal({
 
   const handleSendWhatsApp = () => {
     if (cart.length === 0 || !isStoreOpen) return;
-    const url = validateAndBuildWhatsAppUrl();
+    // Check non-name required fields first so user sees validation immediately
+    if (orderMode === 'Dine-In' && !tableNumber.trim()) {
+      setFormError('Please enter your table or counter token number for Dine-In.');
+      return;
+    }
+    if (orderMode === '5km Delivery' && !deliveryAddress.trim()) {
+      setFormError('Please enter your delivery address in Mahbubnagar (within 5 km).');
+      return;
+    }
+    if (!user) {
+      setFormError('');
+      if (onRequestWhatsApp) {
+        onRequestWhatsApp((verifiedUser) => validateAndBuildWhatsAppUrl(verifiedUser));
+      }
+      return;
+    }
+    const url = validateAndBuildWhatsAppUrl(user);
     if (url) {
       window.open(url, '_blank', 'noopener,noreferrer');
     }
@@ -463,6 +488,29 @@ export default function BundleBuilderModal({
           {/* Dashed Tear Line */}
           <div className="my-4 border-t-2 border-dashed border-white/20" />
 
+          {/* Signed-in Status Banner */}
+          <div
+            className={`mb-3 flex items-center gap-2 rounded-[14px] px-3.5 py-2 text-xs font-bold ${
+              user
+                ? 'bg-emerald-500/18 text-emerald-300'
+                : 'bg-white/10 text-amber-200'
+            }`}
+          >
+            {user ? (
+              <>
+                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+                <span className="truncate">
+                  Signed in as {user.name} ({user.email})
+                </span>
+              </>
+            ) : (
+              <>
+                <Lock className="h-4 w-4 shrink-0 text-[#F2B400]" />
+                <span>1-Tap Google Sign-In required before sending to WhatsApp</span>
+              </>
+            )}
+          </div>
+
           <div className="flex flex-col gap-2.5 sm:flex-row">
             <motion.button
               whileTap={PRESS_TAP}
@@ -472,7 +520,11 @@ export default function BundleBuilderModal({
             >
               <MessageCircle className="h-4 w-4" />
               <span>
-                {isStoreOpen ? 'Send Order on WhatsApp' : 'Closed · Opens 10:00 AM'}
+                {!isStoreOpen
+                  ? 'Closed · Opens 10:00 AM'
+                  : user
+                    ? 'Send Order on WhatsApp'
+                    : 'Sign in with Google & Send'}
               </span>
             </motion.button>
 
