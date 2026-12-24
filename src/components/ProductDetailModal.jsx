@@ -23,6 +23,7 @@ export default function ProductDetailModal({
   products = [],
   cartCount = 0,
   cartTotal = 0,
+  realOrderCount = 0,
   onSelectProduct,
   onClose,
   onAddToCart,
@@ -361,48 +362,9 @@ export default function ProductDetailModal({
                     }`}
                   >
                     <BarChart3 className="h-3 w-3" />
-                    <span>Counter Demand</span>
+                    <span>Freshness & Ordering</span>
                   </button>
                 </div>
-
-                {panelTab === 'chart' && (
-                  <div className="relative">
-                    <button
-                      onClick={() => setRangeMenuOpen((o) => !o)}
-                      className="flex min-h-[30px] items-center gap-1 rounded-full bg-white/18 px-3 text-[11px] font-bold text-white"
-                    >
-                      <span>{chartRange}</span>
-                      <ChevronDown className="h-3 w-3" />
-                    </button>
-                    <AnimatePresence>
-                      {rangeMenuOpen && (
-                        <motion.div
-                          initial={{ opacity: 0, scale: 0.9, y: -4 }}
-                          animate={{ opacity: 1, scale: 1, y: 0 }}
-                          exit={{ opacity: 0, scale: 0.9 }}
-                          transition={{ duration: 0.2, ease: EASE_OUT }}
-                          className="absolute right-0 z-30 mt-1.5 w-28 overflow-hidden rounded-[14px] bg-white p-1 text-[#0E0C0E] shadow-xl"
-                        >
-                          {['Week', 'Month'].map((opt) => (
-                            <button
-                              key={opt}
-                              onClick={() => {
-                                setChartRange(opt);
-                                setActiveBarIdx(null);
-                                setRangeMenuOpen(false);
-                              }}
-                              className={`block w-full rounded-[10px] px-3 py-1.5 text-left text-xs font-bold ${
-                                chartRange === opt ? 'bg-[#0E0C0E] text-white' : 'hover:bg-neutral-100'
-                              }`}
-                            >
-                              {opt}
-                            </button>
-                          ))}
-                        </motion.div>
-                      )}
-                    </AnimatePresence>
-                  </div>
-                )}
               </div>
 
               {panelTab === 'ingredients' ? (
@@ -420,48 +382,22 @@ export default function ProductDetailModal({
                   <p className="truncate text-[11px] text-white/80">{product.dietaryNote}</p>
                 </div>
               ) : (
-                <div className="mt-2.5">
-                  <div className="flex h-20 items-end gap-2 pt-4">
-                    {chartData.map((bar, idx) => {
-                      const isSelected = activeBarIdx === idx;
-                      return (
-                        <button
-                          key={`${chartRange}-${bar.label}`}
-                          onClick={() => setActiveBarIdx(idx)}
-                          className="group relative flex flex-1 flex-col items-center gap-1 focus:outline-none"
-                        >
-                          <AnimatePresence>
-                            {isSelected && (
-                              <motion.span
-                                initial={{ opacity: 0, y: 6, scale: 0.8 }}
-                                animate={{ opacity: 1, y: 0, scale: 1 }}
-                                exit={{ opacity: 0, y: 4 }}
-                                transition={{ duration: 0.2, ease: EASE_OUT }}
-                                className="absolute -top-6 rounded-full bg-white px-2 py-0.5 text-[10px] font-bold text-[#0E0C0E] shadow"
-                              >
-                                {bar.value}
-                              </motion.span>
-                            )}
-                          </AnimatePresence>
-                          <div className="flex h-14 w-full items-end">
-                            <motion.div
-                              initial={{ height: 0 }}
-                              animate={{ height: `${Math.max(18, bar.pct)}%` }}
-                              transition={{
-                                duration: 0.55,
-                                delay: idx * 0.05,
-                                ease: EASE_OUT,
-                              }}
-                              className={`w-full rounded-t-lg transition-colors duration-200 ${
-                                isSelected ? 'bg-white' : 'bg-white/35 group-hover:bg-white/55'
-                              }`}
-                            />
-                          </div>
-                          <span className="text-[10px] font-semibold text-white/80">{bar.label}</span>
-                        </button>
-                      );
-                    })}
+                <div className="mt-2.5 space-y-2 text-xs text-white/90">
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <div className="rounded-[12px] bg-white/10 px-2.5 py-2">
+                      <p className="text-[10px] text-white/65 uppercase">Availability</p>
+                      <p className="mt-0.5 font-bold">{product.stockLabel}</p>
+                    </div>
+                    <div className="rounded-[12px] bg-white/10 px-2.5 py-2">
+                      <p className="text-[10px] text-white/65 uppercase">Live Counter Orders</p>
+                      <p className="mt-0.5 font-bold">
+                        {realOrderCount > 0 ? `${realOrderCount} recent orders` : 'Made fresh daily'}
+                      </p>
+                    </div>
                   </div>
+                  <p className="text-[11px] text-white/80">
+                    COD unlocked within 5 km GPS · UPI prepay accepted for extended local & custom cakes.
+                  </p>
                 </div>
               )}
             </div>

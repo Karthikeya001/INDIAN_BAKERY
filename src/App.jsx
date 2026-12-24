@@ -36,6 +36,7 @@ import RollingNumber from './components/RollingNumber';
 import VegMark from './components/VegMark';
 import GoogleOneTap from './components/GoogleOneTap';
 import SignInGateModal from './components/SignInGateModal';
+import AdminDashboard from './components/AdminDashboard';
 
 const THEMES = [
   { id: 'bakers', label: 'Indian Bakers' },
@@ -60,10 +61,38 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [theme, setTheme] = useState('bakers');
 
-  // Play cinematic door entrance on every page load / refresh (skipped if reduced motion is enabled)
-  const [showEntrance, setShowEntrance] = useState(true);
+  const [isAdminRoute, setIsAdminRoute] = useState(
+    () => typeof window !== 'undefined' && window.location.pathname === '/admin'
+  );
+  const [tableQrCode] = useState(() => {
+    if (typeof window === 'undefined') return '';
+    const t = new URLSearchParams(window.location.search).get('table') || '';
+    return /^[a-zA-Z0-9-]{1,10}$/.test(t) ? t : '';
+  });
 
-  const [menuProducts, setMenuProducts] = useState(PRODUCTS);
+  // Skip the door intro immediately for /admin or Table QR links (?table=...)
+  const [showEntrance, setShowEntrance] = useState(() => {
+    if (typeof window === 'undefined') return true;
+    const isAd = window.location.pathname === '/admin';
+    const hasTable = new URLSearchParams(window.location.search).has('table');
+    return !isAd && !hasTable;
+  });
+
+  const [baseProducts, setBaseProducts] = useState(PRODUCTS);
+  const [menuOverrides, setMenuOverrides] = useState({});
+  const [realOrderCounts, setRealOrderCounts] = useState({});
+  const [storeSettings, setStoreSettings] = useState({
+    shopLat: STORE_INFO.shopLat,
+    shopLng: STORE_INFO.shopLng,
+    codRadiusKm: STORE_INFO.codRadiusKm,
+    prepayRadiusKm: STORE_INFO.prepayRadiusKm,
+    upiId: '',
+    upiName: 'INDIAN BAKERY',
+    fssaiNumber: STORE_INFO.fssaiNumber,
+    manualOpenOverride: 'auto',
+    deliveryEnabled: true,
+    customCakeAdvancePct: 50,
+  });
   const [menuSource, setMenuSource] = useState('local');
   const [storeStatus, setStoreStatus] = useState(() => getStoreOpenStatus());
 
@@ -154,20 +183,80 @@ export default function App() {
       });
   }, []);
 
+  const refreshLiveStore = useCallback(() => {
+    fetch('/api/store', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!data) return;
+        if (data.settings) setStoreSettings(data.settings);
+        if (data.status) {
+          setStoreStatus((prev) => ({
+            ...prev,
+            isOpen: Boolean(data.status.isOpen),
+            isDeliveryOpen: Boolean(data.status.isDeliveryOpen),
+          }));
+        }
+        if (data.menuOverrides) setMenuOverrides(data.menuOverrides);
+        if (data.realOrderCounts) setRealOrderCounts(data.realOrderCounts);
+      })
+      .catch(() => {
+        // Offline / static Vite fallback
+      });
+  }, []);
+
+  useEffect(() => {
+    const onPop = () => {
+      setIsAdminRoute(window.location.pathname === '/admin');
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+
   useEffect(() => {
     let active = true;
     const minTimer = new Promise((r) => setTimeout(r, 400));
-    const sheetFetch = fetchMenuWithSheetFallback(STORE_INFO.sheetCsvUrl, PRODUCTS);
+    const sheetUrl = import.meta.env.VITE_MENU_SHEET_URL || STORE_INFO.sheetCsvUrl;
+    const sheetFetch = fetchMenuWithSheetFallback(sheetUrl, PRODUCTS);
     Promise.all([minTimer, sheetFetch]).then(([, result]) => {
       if (!active) return;
-      setMenuProducts(result.products);
+      setBaseProducts(result.products);
       setMenuSource(result.source);
       setLoading(false);
     });
+    refreshLiveStore();
     return () => {
       active = false;
     };
-  }, []);
+  }, [refreshLiveStore]);
+
+  // Log Table QR scan + jump straight to Menu when ?table= is present
+  useEffect(() => {
+    if (!tableQrCode) return;
+    fetch('/api/store', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ eventType: 'table_qr_scan', tableCode: tableQrCode }),
+    }).catch(() => {});
+    const t = setTimeout(() => {
+      const el = document.getElementById('browse-menu');
+      if (el) el.scrollIntoView({ behavior: 'auto' });
+    }, 550);
+    return () => clearTimeout(t);
+  }, [tableQrCode]);
+
+  const menuProducts = useMemo(() => {
+    return baseProducts.map((p) => {
+      const ov = menuOverrides[p.id];
+      if (!ov) return p;
+      return {
+        ...p,
+        price: ov.price ?? p.price,
+        inStock: ov.inStock ?? p.inStock,
+        bestseller: ov.bestseller ?? p.bestseller,
+        stockLabel: (ov.inStock ?? p.inStock) ? p.stockLabel : 'Sold Out Today',
+      };
+    });
+  }, [baseProducts, menuOverrides]);
 
   useEffect(() => {
     const interval = setInterval(() => {
@@ -393,6 +482,20 @@ export default function App() {
     return <LoadingSkeleton />;
   }
 
+  if (isAdminRoute) {
+    return (
+      <AdminDashboard
+        user={user}
+        onAuthChange={setUser}
+        onRefreshStore={refreshLiveStore}
+        onBackToStore={() => {
+          window.history.pushState({}, '', '/');
+          setIsAdminRoute(false);
+        }}
+      />
+    );
+  }
+
   return (
     <div className="min-h-screen pb-28 lg:pb-12">
       {/* 60-Frame Canvas Door-Opening Start Intro */}
@@ -520,6 +623,10 @@ export default function App() {
               user={user}
               onAuthChange={setUser}
               promptEnabled={!showEntrance && !loading}
+              onOpenAdmin={() => {
+                window.history.pushState({}, '', '/admin');
+                setIsAdminRoute(true);
+              }}
             />
 
             {!prefersReduced && (
@@ -977,7 +1084,9 @@ export default function App() {
             <p>
               Counter: {STORE_INFO.hoursCounter} · Web 5 km Delivery: {STORE_INFO.hoursDelivery}
             </p>
-            <p className="font-medium text-[var(--ink-muted)]">{STORE_INFO.fssaiNumber}</p>
+            <p className="font-medium text-[var(--ink-muted)]">
+              {storeSettings?.fssaiNumber || STORE_INFO.fssaiNumber}
+            </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-4 font-bold text-[var(--ink)]">
@@ -998,6 +1107,9 @@ export default function App() {
             >
               Directions
             </a>
+            <button onClick={() => setOrderModalOpen(true)} className="hover:underline">
+              Tell Owner Privately / Orders
+            </button>
             <a href={`tel:+${STORE_INFO.phoneRaw}`} className="hover:underline">
               {STORE_INFO.phoneDisplay}
             </a>
@@ -1108,6 +1220,7 @@ export default function App() {
             products={menuProducts}
             cartCount={totalTrayCount}
             cartTotal={totalTrayAmount}
+            realOrderCount={realOrderCounts[selectedProduct.id] || 0}
             onSelectProduct={setSelectedProduct}
             onOpenTray={() => setBundleOpen(true)}
             onClose={() => setSelectedProduct(null)}
@@ -1123,10 +1236,16 @@ export default function App() {
             cart={cart}
             user={user}
             storeStatus={storeStatus}
+            storeSettings={storeSettings}
+            tableQrCode={tableQrCode}
             onUpdateQty={handleUpdateQty}
             onAddProduct={(item) => handleAddToCart(item)}
             onClearCart={() => setCart([])}
-            onRequestWhatsApp={openWhatsAppProtected}
+            onRequireSignIn={() => setSignInGateOpen(true)}
+            onOrderCreated={() => {
+              setCart([]);
+              refreshLiveStore();
+            }}
             onClose={() => setBundleOpen(false)}
             onProceedToOrder={(summary) => {
               setOrderSummary(summary);
@@ -1140,16 +1259,9 @@ export default function App() {
       <AnimatePresence>
         {orderModalOpen && (
           <OrderStatusModal
-            orderSummary={orderSummary}
-            cart={cart}
             user={user}
-            onRequestWhatsApp={openWhatsAppProtected}
+            onRequireSignIn={() => setSignInGateOpen(true)}
             onClose={() => setOrderModalOpen(false)}
-            onResetOrder={() => {
-              setCart([]);
-              setOrderSummary(null);
-              setOrderModalOpen(false);
-            }}
           />
         )}
       </AnimatePresence>
@@ -1159,8 +1271,11 @@ export default function App() {
           <CustomMenuModal
             cart={cart}
             user={user}
+            menuOverrides={menuOverrides}
+            storeSettings={storeSettings}
             onAddToCart={(item) => handleAddToCart(item)}
-            onRequestWhatsApp={openWhatsAppProtected}
+            onRequireSignIn={() => setSignInGateOpen(true)}
+            onOrderCreated={() => refreshLiveStore()}
             onOpenTray={() => setBundleOpen(true)}
             onClose={() => setFullMenuOpen(false)}
           />

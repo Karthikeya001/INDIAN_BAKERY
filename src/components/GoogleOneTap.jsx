@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { CheckCircle2, LogOut, ShieldCheck } from 'lucide-react';
+import { CheckCircle2, LayoutDashboard, LogOut, ShieldCheck } from 'lucide-react';
 
 const GOOGLE_CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID || '';
 
@@ -7,7 +7,7 @@ const GOOGLE_CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID || '';
  * Google One Tap Sign-In backed by server-verified HttpOnly signed cookies (/api/auth/*).
  * Always visible in the header (desktop + mobile) with clear signed-in indicator.
  */
-export default function GoogleOneTap({ user, onAuthChange, promptEnabled = true }) {
+export default function GoogleOneTap({ user, onAuthChange, promptEnabled = true, onOpenAdmin }) {
   const buttonRef = useRef(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [statusError, setStatusError] = useState('');
@@ -146,6 +146,18 @@ export default function GoogleOneTap({ user, onAuthChange, promptEnabled = true 
                 )}
               </div>
             </div>
+            {user.isOwner && onOpenAdmin && (
+              <button
+                onClick={() => {
+                  setMenuOpen(false);
+                  onOpenAdmin();
+                }}
+                className="mt-2.5 flex min-h-[40px] w-full items-center gap-2 rounded-[12px] bg-[#0E0C0E] px-2.5 text-xs font-bold text-white transition hover:opacity-90"
+              >
+                <LayoutDashboard className="h-3.5 w-3.5 text-[#F2B400]" />
+                <span>Open Owner Console</span>
+              </button>
+            )}
             <button
               onClick={handleSignOut}
               className="mt-2.5 flex min-h-[40px] w-full items-center gap-2 rounded-[12px] px-2.5 text-xs font-bold text-red-600 transition hover:bg-red-500/10"

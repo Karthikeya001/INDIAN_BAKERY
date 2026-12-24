@@ -16,6 +16,7 @@ import {
 import { FULL_MENU_DIRECTORY, STORE_INFO } from '../data/bakeryData';
 import { EASE_OUT, PRESS_TAP, SPRING_POP } from '../utils/motion';
 import RollingNumber from './RollingNumber';
+import UpiQrCard from './UpiQrCard';
 import VegMark from './VegMark';
 
 const OCCASIONS = ['Birthday', 'Anniversary', 'Engagement', 'Kids Theme', 'Surprise Gift'];
@@ -38,8 +39,11 @@ const POPULAR_FLAVOURS = [
 export default function CustomMenuModal({
   cart = [],
   user,
+  menuOverrides = {},
+  storeSettings,
   onAddToCart,
-  onRequestWhatsApp,
+  onRequireSignIn,
+  onOrderCreated,
   onOpenTray,
   onClose,
 }) {
@@ -56,8 +60,16 @@ export default function CustomMenuModal({
   const [dietary, setDietary] = useState('100% Eggless');
   const [cakeFlavor, setCakeFlavor] = useState('Chocolate Pista Kunafa');
   const [customMsg, setCustomMsg] = useState('');
+  const [pickupDate, setPickupDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [pickupSlot, setPickupSlot] = useState('Evening (5 PM – 8 PM)');
+  const [customerPhone, setCustomerPhone] = useState('');
+  const [upiUtr, setUpiUtr] = useState('');
+  const [cakeError, setCakeError] = useState('');
+  const [cakeSubmitting, setCakeSubmitting] = useState(false);
 
   const selectedWeight = WEIGHTS[weightIdx] || WEIGHTS[1];
+  const advancePct = Number(storeSettings?.customCakeAdvancePct ?? 50);
+  const advanceDue = Math.max(200, Math.round((selectedWeight.est * advancePct) / 100));
 
   const groupNames = useMemo(
     () => ['All', ...FULL_MENU_DIRECTORY.map((g) => g.group)],
@@ -71,19 +83,30 @@ export default function CustomMenuModal({
     )
       .map((group) => ({
         ...group,
-        items: group.items.filter((item) => {
-          const dietOk =
-            dietFilter === 'all' || (dietFilter === 'veg' ? item.veg : !item.veg);
-          const searchOk =
-            !q ||
-            item.name.toLowerCase().includes(q) ||
-            item.note.toLowerCase().includes(q) ||
-            group.group.toLowerCase().includes(q);
-          return dietOk && searchOk;
-        }),
+        items: group.items
+          .map((item) => {
+            const ov = menuOverrides[item.id];
+            return ov
+              ? {
+                  ...item,
+                  price: ov.price ?? item.price,
+                  inStock: ov.inStock ?? true,
+                }
+              : { ...item, inStock: true };
+          })
+          .filter((item) => {
+            const dietOk =
+              dietFilter === 'all' || (dietFilter === 'veg' ? item.veg : !item.veg);
+            const searchOk =
+              !q ||
+              item.name.toLowerCase().includes(q) ||
+              item.note.toLowerCase().includes(q) ||
+              group.group.toLowerCase().includes(q);
+            return dietOk && searchOk;
+          }),
       }))
       .filter((g) => g.items.length > 0);
-  }, [selectedGroup, dietFilter, query]);
+  }, [selectedGroup, dietFilter, query, menuOverrides]);
 
   const totalVisibleItems = filteredGroups.reduce((sum, g) => sum + g.items.length, 0);
   const trayCount = cart.reduce((sum, c) => sum + c.qty, 0);
@@ -96,20 +119,20 @@ export default function CustomMenuModal({
   };
 
   const handleTapAdd = (item, group) => {
-    if (!onAddToCart) return;
+    if (!onAddToCart || !item.inStock) return;
     onAddToCart({
       id: item.id,
       name: item.name,
       veg: item.veg,
       unitPrice: item.price,
       price: item.price,
-      selectedSize: 'Standard',
-      selectedVariant: item.veg ? 'Veg' : 'Classic',
+      selectedSize: 'Counter Standard',
+      selectedVariant: item.veg ? 'Eggless' : 'Classic',
       personalNote: item.note,
       sceneImage: group.thumb,
       colourWorld: { light: '#2A2D32', dark: '#141619' },
-      sizes: [{ id: 'std', label: 'Standard', detail: `₹${item.price}`, delta: 0 }],
-      variants: [item.veg ? 'Veg' : 'Classic'],
+      sizes: [{ id: 'std', label: 'Counter Standard', detail: `₹${item.price}`, delta: 0 }],
+      variants: item.veg ? ['Eggless', 'Classic'] : ['Classic'],
     });
     setJustAddedId(item.id);
     setTimeout(() => {
@@ -117,11 +140,74 @@ export default function CustomMenuModal({
     }, 900);
   };
 
-  const customCakeUrl = `https://wa.me/${STORE_INFO.whatsappNumber}?text=${encodeURIComponent(
-    `Hi INDIAN BAKERY! I want to order a Custom Cake:\n• Occasion: ${occasion}\n• Weight: ${selectedWeight.label} (${selectedWeight.serves})\n• Style: ${dietary}\n• Flavour: ${cakeFlavor}${
-      customMsg.trim() ? `\n• Message on Cake: "${customMsg.trim()}"` : ''
-    }\n\n(I can send a reference photo right here on WhatsApp!)`
-  )}`;
+  const handleCustomCakeOrder = async () => {
+    const cleanPhone = customerPhone.replace(/\D/g, '').replace(/^91(\d{10})$/, '$1');
+    if (!/^[6-9]\d{9}$/.test(cleanPhone)) {
+      setCakeError('Please enter your 10-digit mobile number for pickup/design confirmation.');
+      return;
+    }
+    if (!pickupDate || !pickupSlot) {
+      setCakeError('Please select a pickup date & time slot.');
+      return;
+    }
+    if (!/^[A-Za-z0-9]{10,22}$/.test(upiUtr.trim())) {
+      setCakeError(`Please pay the ₹${advanceDue} UPI advance and enter your 12-digit UTR number.`);
+      return;
+    }
+    if (!user) {
+      setCakeError('');
+      if (onRequireSignIn) onRequireSignIn();
+      return;
+    }
+
+    setCakeError('');
+    setCakeSubmitting(true);
+    try {
+      const res = await fetch('/api/orders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          orderMode: 'Custom Cake',
+          customerName: user.name,
+          customerPhone: cleanPhone,
+          pickupDate,
+          pickupSlot,
+          paymentMethod: 'UPI_UTR',
+          upiUtr: upiUtr.trim(),
+          notes: `Custom ${occasion} cake · ${cakeFlavor}`,
+          customCake: {
+            occasion,
+            weightId: selectedWeight.id,
+            dietary,
+            flavour: cakeFlavor,
+            message: customMsg.trim(),
+          },
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.order) {
+        setCakeError(data.error || 'Could not confirm custom cake booking.');
+        return;
+      }
+      if (onOrderCreated) onOrderCreated(data.order);
+
+      const eggWarn = /eggless/i.test(dietary) ? '⚠️ 100% EGGLESS REQUIRED\n\n' : '';
+      const waText = `${eggWarn}Hi INDIAN BAKERY! Verified Custom Cake Booking *${data.order.id}*:\n• Customer: ${user.name} (${cleanPhone})\n• Occasion: ${occasion}\n• Weight: ${selectedWeight.label} (${selectedWeight.serves})\n• Style: ${dietary}\n• Flavour: ${cakeFlavor}\n• Pickup: ${pickupDate} · ${pickupSlot}\n• Advance Paid (UPI UTR): *₹${data.order.advance_due}* (UTR: ${upiUtr.trim()})${
+        customMsg.trim() ? `\n• Message on Cake: "${customMsg.trim()}"` : ''
+      }\n\n_(Sending reference photo right here!)_`;
+      window.open(
+        `https://wa.me/${STORE_INFO.whatsappNumber}?text=${encodeURIComponent(waText)}`,
+        '_blank',
+        'noopener,noreferrer'
+      );
+      onClose();
+    } catch {
+      setCakeError('Network error saving custom cake pre-order.');
+    } finally {
+      setCakeSubmitting(false);
+    }
+  };
 
   return (
     <motion.div
@@ -335,14 +421,19 @@ export default function CustomMenuModal({
                                   </span>
                                   <motion.button
                                     whileTap={PRESS_TAP}
+                                    disabled={!item.inStock}
                                     onClick={() => handleTapAdd(item, group)}
-                                    className={`flex min-h-[38px] items-center gap-1 rounded-full px-3.5 text-xs font-bold transition ${
-                                      flashing || qty > 0
-                                        ? 'bg-emerald-600 text-white'
-                                        : 'bg-[#0E0C0E] text-white hover:opacity-90'
+                                    className={`flex min-h-[38px] items-center gap-1 rounded-full px-3.5 text-xs font-bold transition disabled:cursor-not-allowed disabled:opacity-45 ${
+                                      !item.inStock
+                                        ? 'bg-neutral-400 text-white'
+                                        : flashing || qty > 0
+                                          ? 'bg-emerald-600 text-white'
+                                          : 'bg-[#0E0C0E] text-white hover:opacity-90'
                                     }`}
                                   >
-                                    {flashing ? (
+                                    {!item.inStock ? (
+                                      <span>Sold Out</span>
+                                    ) : flashing ? (
                                       <>
                                         <Check className="h-3.5 w-3.5" />
                                         <span>Added</span>
@@ -539,21 +630,76 @@ export default function CustomMenuModal({
                   </div>
                 </div>
 
+                {/* Pickup Date, Time Slot & Phone */}
+                <div>
+                  <p className="mb-2 text-xs font-bold tracking-wider text-[var(--ink-muted)] uppercase">
+                    5. Pickup Date, Slot & Contact (4–24 hr Notice)
+                  </p>
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    <input
+                      type="date"
+                      value={pickupDate}
+                      min={new Date().toISOString().slice(0, 10)}
+                      onChange={(e) => setPickupDate(e.target.value)}
+                      className="min-h-[44px] rounded-[14px] bg-[var(--card)] px-3 text-xs font-bold text-[var(--ink)] soft-card-shadow"
+                    />
+                    <select
+                      value={pickupSlot}
+                      onChange={(e) => setPickupSlot(e.target.value)}
+                      className="min-h-[44px] rounded-[14px] bg-[var(--card)] px-3 text-xs font-bold text-[var(--ink)] soft-card-shadow"
+                    >
+                      <option>Morning (11 AM – 2 PM)</option>
+                      <option>Afternoon (2 PM – 5 PM)</option>
+                      <option>Evening (5 PM – 8 PM)</option>
+                      <option>Late Night (8 PM – 11:30 PM)</option>
+                    </select>
+                    <input
+                      type="tel"
+                      inputMode="numeric"
+                      maxLength={14}
+                      value={customerPhone}
+                      onChange={(e) => setCustomerPhone(e.target.value)}
+                      placeholder="10-digit Mobile *"
+                      className="min-h-[44px] rounded-[14px] bg-[var(--card)] px-3.5 text-xs font-bold text-[var(--ink)] soft-card-shadow"
+                    />
+                  </div>
+                </div>
+
+                {/* Mandatory Custom Cake UPI Advance */}
+                <div>
+                  <p className="mb-2 text-xs font-bold tracking-wider text-[var(--ink-muted)] uppercase">
+                    6. Confirm Custom Cake ({advancePct}% Advance = ₹{advanceDue})
+                  </p>
+                  <UpiQrCard
+                    upiId={storeSettings?.upiId}
+                    upiName={storeSettings?.upiName}
+                    amount={advanceDue}
+                    note={`Custom Cake ${occasion}`}
+                    utr={upiUtr}
+                    onUtrChange={setUpiUtr}
+                  />
+                </div>
+
+                {cakeError && (
+                  <p className="rounded-[14px] bg-red-500/12 px-3.5 py-2 text-xs font-bold text-red-700" role="alert">
+                    {cakeError}
+                  </p>
+                )}
+
                 {/* Send Custom Cake Inquiry Actions */}
-                <div className="flex flex-col gap-2.5 pt-2 sm:flex-row">
+                <div className="flex flex-col gap-2.5 pt-1 sm:flex-row">
                   <button
-                    onClick={() =>
-                      onRequestWhatsApp
-                        ? onRequestWhatsApp(customCakeUrl)
-                        : window.open(customCakeUrl, '_blank', 'noopener,noreferrer')
-                    }
-                    className="flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-full bg-emerald-600 px-5 text-xs font-bold text-white shadow-lg hover:bg-emerald-500"
+                    disabled={cakeSubmitting}
+                    onClick={handleCustomCakeOrder}
+                    className="flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-full bg-emerald-600 px-5 text-xs font-bold text-white shadow-lg hover:bg-emerald-500 disabled:opacity-50"
                   >
                     <MessageCircle className="h-4 w-4" />
                     <span>
-                      {user
-                        ? 'Send Inquiry & Reference Photo on WhatsApp'
-                        : 'Sign in with Google & Send Inquiry'}
+                      {cakeSubmitting
+                        ? 'Booking Custom Cake...'
+                        : user
+                          ? `Confirm ₹${advanceDue} Advance & Send Photo on WhatsApp`
+                          : 'Sign in with Google & Book Custom Cake'}
                     </span>
                   </button>
                   <a

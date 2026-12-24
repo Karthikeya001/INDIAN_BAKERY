@@ -15,10 +15,13 @@ export const STORE_INFO = {
   whatsappNumber: '919666669169',
   website: 'indianbakersmahabubnagar.com',
   mapsUrl:
-    'https://www.google.com/maps/search/?api=1&query=INDIAN+BAKERY+Padmavathi+Colony+Mahbubnagar+Telangana+509001',
-  fssaiNumber: 'FSSAI Reg. #236XXXXXXXXXXX (Update before launch)',
-  // Optional: Paste a published Google Sheet CSV URL here (or set VITE_MENU_SHEET_URL)
-  sheetCsvUrl: import.meta.env.VITE_MENU_SHEET_URL || '',
+    'https://www.google.com/maps/search/?api=1&query=16.753488,78.022172',
+  shopLat: 16.753488,
+  shopLng: 78.022172,
+  codRadiusKm: 5,
+  prepayRadiusKm: 15,
+  fssaiNumber: 'FSSAI Reg. (Configure in Owner Console)',
+  sheetCsvUrl: '',
   payments: 'COD · UPI / Tap-to-Pay · Debit Cards',
   parking: 'Free street parking outside · Counter service',
   stats: [

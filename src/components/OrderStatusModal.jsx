@@ -1,57 +1,97 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
-import { Check, MapPin, MessageCircle, Sparkles, X } from 'lucide-react';
+import {
+  CheckCircle2,
+  Clock,
+  MapPin,
+  MessageCircle,
+  PackageCheck,
+  RefreshCw,
+  Send,
+  Star,
+  X,
+} from 'lucide-react';
 import { STORE_INFO } from '../data/bakeryData';
-import { EASE_OUT, PRESS_TAP, SPRING_POP } from '../utils/motion';
-import RollingNumber from './RollingNumber';
+import { EASE_OUT, PRESS_TAP } from '../utils/motion';
 
-const BURST_ANGLES = [
-  { x: -120, y: -110, rot: -25 },
-  { x: 115, y: -105, rot: 22 },
-  { x: -140, y: 20, rot: -40 },
-  { x: 135, y: 25, rot: 35 },
-  { x: -75, y: -155, rot: 14 },
-  { x: 80, y: -150, rot: -18 },
-];
+const STATUS_BADGES = {
+  new: { label: 'Received by Counter', cls: 'bg-amber-500/20 text-amber-800' },
+  accepted: { label: 'Order Accepted', cls: 'bg-blue-500/20 text-blue-800' },
+  preparing: { label: 'Baking / Packing', cls: 'bg-purple-500/20 text-purple-800' },
+  ready: { label: 'Ready for Pickup / Dispatch', cls: 'bg-emerald-500/20 text-emerald-800' },
+  completed: { label: 'Completed', cls: 'bg-emerald-600 text-white' },
+  cancelled: { label: 'Cancelled', cls: 'bg-red-500/20 text-red-700' },
+};
 
-export default function OrderStatusModal({
-  orderSummary,
-  cart,
-  user,
-  onRequestWhatsApp,
-  onClose,
-  onResetOrder,
-}) {
+const PAY_BADGES = {
+  paid: { label: 'UPI Verified & Paid', cls: 'bg-emerald-500/20 text-emerald-800' },
+  pending_upi_verification: { label: 'UTR Checking at Counter', cls: 'bg-amber-500/20 text-amber-800' },
+  unpaid_cod: { label: 'COD / Pay at Counter', cls: 'bg-neutral-500/15 text-[var(--ink)]' },
+  rejected: { label: 'UTR Not Matched', cls: 'bg-red-500/20 text-red-700' },
+};
+
+export default function OrderStatusModal({ user, onRequireSignIn, onClose }) {
   const prefersReduced = useReducedMotion();
-  const [customerName, setCustomerName] = useState(
-    orderSummary?.customerName || user?.name || 'Aarav'
-  );
-  const [confirmed, setConfirmed] = useState(false);
-  const [activeStep, setActiveStep] = useState(2); // 1, 2, 3
+  const [orders, setOrders] = useState([]);
+  const [loading, setLoading] = useState(false);
 
-  const total = orderSummary?.discountedTotal ?? cart.reduce((s, c) => s + c.unitPrice * c.qty, 0);
-  const mode = orderSummary?.orderMode ?? 'Counter Pickup';
-  const eta = mode.includes('Delivery') ? '25–35 MIN' : '12–15 MIN';
+  // Private feedback form ("Tell the owner privately" — available to everyone)
+  const [rating, setRating] = useState(5);
+  const [category, setCategory] = useState('Food & Taste');
+  const [message, setMessage] = useState('');
+  const [fbSent, setFbSent] = useState(false);
+  const [fbError, setFbError] = useState('');
 
-  const burstIngredients = [
-    '/assets/ingredients/mint-sprig.webp',
-    '/assets/ingredients/orange-wedge.webp',
-    '/assets/ingredients/chocolate-chunk.webp',
-    '/assets/ingredients/hazelnut.webp',
-    '/assets/ingredients/pineapple-cube.webp',
-    '/assets/ingredients/arabian-date.webp',
-  ];
-
-  const handleConfirm = () => {
-    setConfirmed(true);
-    setActiveStep(3);
+  const loadOrders = async () => {
+    if (!user) return;
+    setLoading(true);
+    try {
+      const res = await fetch('/api/orders', { credentials: 'include' });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && Array.isArray(data.orders)) {
+        setOrders(data.orders);
+      }
+    } catch {
+      // ignore offline
+    } finally {
+      setLoading(false);
+    }
   };
 
-  const whatsappConfirmUrl = `https://wa.me/${STORE_INFO.whatsappNumber}?text=${encodeURIComponent(
-    `Hi INDIAN BAKERY! Order Ticket for ${customerName || 'Guest'} (${mode}):\n${cart
-      .map((c) => `• ${c.qty}x ${c.name} (${c.selectedSize})`)
-      .join('\n')}\nTotal: ₹${total}\nPickup/Drop: Padmavathi Colony, Mahbubnagar`
-  )}`;
+  useEffect(() => {
+    loadOrders();
+  }, [user]);
+
+  const handleFeedbackSubmit = async (e) => {
+    e.preventDefault();
+    setFbError('');
+    if (message.trim().length < 5) {
+      setFbError('Please write a short note (at least 5 characters).');
+      return;
+    }
+    try {
+      const res = await fetch('/api/feedback', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          rating,
+          category,
+          message: message.trim(),
+          orderId: orders[0]?.id || '',
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setFbError(data.error || 'Could not send note.');
+        return;
+      }
+      setFbSent(true);
+      setMessage('');
+    } catch {
+      setFbError('Network error sending private feedback.');
+    }
+  };
 
   return (
     <motion.div
@@ -61,218 +101,237 @@ export default function OrderStatusModal({
       className="fixed inset-0 z-50 flex items-end justify-center overscroll-contain bg-black/60 backdrop-blur-sm sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
-      aria-label="Order Status & Pickup Ticket"
+      aria-label="Live Orders and Private Feedback"
     >
       <motion.div
         initial={prefersReduced ? { opacity: 0 } : { y: 40, scale: 0.96, opacity: 0 }}
         animate={{ y: 0, scale: 1, opacity: 1 }}
         exit={prefersReduced ? { opacity: 0 } : { y: 30, opacity: 0 }}
-        transition={{ duration: 0.45, ease: EASE_OUT }}
-        className="relative max-h-[92vh] w-full max-w-xl overflow-y-auto rounded-t-[32px] bg-[var(--canvas)] p-5 text-[var(--ink)] shadow-2xl sm:rounded-[32px] sm:p-7"
+        transition={{ duration: 0.4, ease: EASE_OUT }}
+        className="relative max-h-[92vh] w-full max-w-xl overflow-y-auto overscroll-contain rounded-t-[32px] bg-[var(--canvas)] p-5 text-[var(--ink)] shadow-2xl sm:rounded-[32px] sm:p-7"
       >
         {/* Top Row */}
         <div className="flex items-start justify-between gap-3">
           <div>
             <p className="text-xs font-bold tracking-wider text-[var(--accent)] uppercase">
-              Live Counter Ticket · #IB-408
+              Verified Order Tracker
             </p>
-            <h2 className="font-display mt-1 text-3xl uppercase">
-              Freshly Firing, {customerName || 'Friend'}!
+            <h2 className="font-display mt-1 text-2xl uppercase sm:text-3xl">
+              {user ? `Hi, ${user.givenName || user.name}` : 'Track Your Orders'}
             </h2>
           </div>
-          <motion.button
-            whileTap={PRESS_TAP}
-            onClick={onClose}
-            aria-label="Close order status"
-            className="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--card)] soft-card-shadow"
-          >
-            <X className="h-5 w-5" />
-          </motion.button>
-        </div>
 
-        {/* Editable Customer Name for Pitch / Demo */}
-        <div className="mt-3 flex items-center gap-2">
-          <label htmlFor="guest-name" className="text-xs font-semibold text-[var(--ink-muted)]">
-            Name on Ticket:
-          </label>
-          <input
-            id="guest-name"
-            type="text"
-            value={customerName}
-            onChange={(e) => setCustomerName(e.target.value)}
-            className="rounded-full bg-[var(--card)] px-3 py-1.5 text-xs font-bold text-[var(--ink)] soft-card-shadow focus:outline-2 focus:outline-[var(--accent)]"
-          />
-        </div>
-
-        {/* Dark Card with Pickup/Delivery Time in Huge Type */}
-        <div className="mt-4 rounded-[24px] bg-[var(--luxury-card)] p-5 text-white shadow-xl">
-          <div className="flex items-end justify-between gap-4">
-            <div>
-              <p className="text-xs font-semibold tracking-wider text-white/60 uppercase">
-                {mode}
-              </p>
-              <div className="font-display mt-1 text-[44px] leading-none tracking-tight sm:text-[56px]">
-                {eta}
-              </div>
-            </div>
-            <div className="text-right">
-              <p className="text-xs text-white/60 uppercase">Payable</p>
-              <RollingNumber value={total} className="font-display text-3xl text-amber-300" />
-            </div>
-          </div>
-
-          {/* 3-Step Progress Line */}
-          <div className="mt-5">
-            <div className="relative h-2 w-full overflow-hidden rounded-full bg-white/15">
-              <motion.div
-                initial={{ width: '0%' }}
-                animate={{ width: activeStep === 3 ? '100%' : '66%' }}
-                transition={{ duration: 0.8, ease: EASE_OUT }}
-                className="h-full rounded-full bg-emerald-400"
-              />
-            </div>
-            <div className="mt-2.5 flex justify-between text-[11px] font-bold">
-              <span className="text-emerald-300">1. Received</span>
-              <span className={activeStep >= 2 ? 'text-emerald-300' : 'text-white/50'}>
-                2. Baking / Packing
-              </span>
-              <span className={activeStep >= 3 ? 'text-emerald-300' : 'text-white/50'}>
-                3. Ready!
-              </span>
-            </div>
-          </div>
-        </div>
-
-        {/* Location Card + QR Card in Dashed Box */}
-        <div className="mt-4 grid gap-3 sm:grid-cols-2">
-          <div className="rounded-[20px] bg-[var(--card)] p-4 soft-card-shadow">
-            <div className="flex items-center gap-2 text-xs font-bold text-[var(--accent)] uppercase">
-              <MapPin className="h-4 w-4" />
-              <span>Counter Location</span>
-            </div>
-            <p className="mt-2 text-xs leading-relaxed font-medium text-[var(--ink)]">
-              {STORE_INFO.address}
-            </p>
-            <p className="mt-2 text-[11px] text-[var(--ink-muted)]">
-              Beside Himalayan Restaurant · Free street parking
-            </p>
-          </div>
-
-          <div className="flex items-center justify-between gap-3 rounded-[20px] border-2 border-dashed border-[var(--ink-muted)]/35 bg-[var(--card)] p-4">
-            <div>
-              <p className="text-xs font-bold uppercase">Counter QR</p>
-              <p className="mt-1 text-[11px] text-[var(--ink-muted)]">
-                Show at Indian Bakery counter for express pickup or UPI scan.
-              </p>
-            </div>
-            {/* Crisp SVG QR Ticket Pattern */}
-            <svg
-              viewBox="0 0 64 64"
-              className="h-16 w-16 shrink-0 rounded-lg bg-white p-1.5 text-[#0E0C0E]"
-              aria-hidden="true"
+          <div className="flex items-center gap-2">
+            {user && (
+              <button
+                onClick={loadOrders}
+                aria-label="Refresh orders"
+                className="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--surface)]"
+              >
+                <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+              </button>
+            )}
+            <motion.button
+              whileTap={PRESS_TAP}
+              onClick={onClose}
+              aria-label="Close order tracker"
+              className="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--card)] soft-card-shadow"
             >
-              <rect x="4" y="4" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="4" />
-              <rect x="10" y="10" width="6" height="6" fill="currentColor" />
-              <rect x="42" y="4" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="4" />
-              <rect x="48" y="10" width="6" height="6" fill="currentColor" />
-              <rect x="4" y="42" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="4" />
-              <rect x="10" y="48" width="6" height="6" fill="currentColor" />
-              <path
-                d="M28 8h6v6h-6zM28 20h10v6H28zM28 32h6v6h-6zM40 32h18v6H40zM28 44h12v6H28zM46 44h14v14H46z"
-                fill="currentColor"
-              />
-            </svg>
+              <X className="h-5 w-5" />
+            </motion.button>
           </div>
         </div>
 
-        {/* Rewards Progress Bar */}
-        <div className="mt-4 rounded-[20px] bg-[var(--card)] p-4 soft-card-shadow">
-          <div className="flex items-center justify-between text-xs font-bold">
-            <span className="flex items-center gap-1.5">
-              <Sparkles className="h-4 w-4 text-[var(--accent)]" />
-              <span>Bakery Loyalty Stamp</span>
-            </span>
-            <span className="text-[var(--accent)]">4 / 5 Visits → Free ₹25 Pastry</span>
+        {/* Real Orders List */}
+        {!user ? (
+          <div className="mt-5 rounded-[22px] bg-[var(--card)] p-5 text-center soft-card-shadow">
+            <PackageCheck className="mx-auto h-9 w-9 text-[var(--accent)]" />
+            <p className="mt-2 text-sm font-bold">Sign in with Google to view your live orders</p>
+            <p className="mt-1 text-xs text-[var(--ink-muted)]">
+              See real-time counter status (Received → Baking → Ready) and UPI UTR verification.
+            </p>
+            <button
+              onClick={onRequireSignIn}
+              className="mt-4 min-h-[42px] rounded-full bg-[#0E0C0E] px-6 text-xs font-bold text-white"
+            >
+              Sign in with Google
+            </button>
           </div>
-          <div className="mt-2.5 h-2.5 w-full overflow-hidden rounded-full bg-[var(--surface)]">
-            <motion.div
-              initial={{ width: '0%' }}
-              animate={{ width: '80%' }}
-              transition={{ duration: 0.8, ease: EASE_OUT }}
-              className="h-full rounded-full bg-[var(--accent)]"
-            />
+        ) : orders.length === 0 ? (
+          <div className="mt-5 rounded-[22px] bg-[var(--card)] p-5 text-center soft-card-shadow">
+            <Clock className="mx-auto h-8 w-8 text-[var(--ink-muted)]" />
+            <p className="mt-2 text-sm font-bold">No verified orders yet on this account</p>
+            <p className="mt-1 text-xs text-[var(--ink-muted)]">
+              Once you submit a Tray or Custom Cake order, its live kitchen status appears here.
+            </p>
           </div>
+        ) : (
+          <div className="mt-4 space-y-3">
+            {orders.map((ord) => {
+              const st = STATUS_BADGES[ord.order_status] || STATUS_BADGES.new;
+              const py = PAY_BADGES[ord.payment_status] || PAY_BADGES.unpaid_cod;
+              return (
+                <div
+                  key={ord.id}
+                  className="rounded-[22px] bg-[var(--card)] p-4 soft-card-shadow"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <span className="font-display text-lg uppercase">{ord.id}</span>
+                      <span className="ml-2 text-xs font-semibold text-[var(--ink-muted)]">
+                        {ord.order_mode}
+                        {ord.table_number ? ` · ${ord.table_number}` : ''}
+                      </span>
+                    </div>
+                    <span className={`rounded-full px-3 py-1 text-[11px] font-bold ${st.cls}`}>
+                      {st.label}
+                    </span>
+                  </div>
+
+                  <div className="mt-2 space-y-1 text-xs text-[var(--ink-muted)]">
+                    {Array.isArray(ord.items) &&
+                      ord.items.map((it, idx) => (
+                        <div key={idx} className="flex justify-between">
+                          <span>
+                            {it.qty}× {it.name} ({it.selectedSize}, {it.selectedVariant})
+                          </span>
+                          <span className="font-bold text-[var(--ink)]">₹{it.lineTotal}</span>
+                        </div>
+                      ))}
+                  </div>
+
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-black/8 pt-2.5 text-xs">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${py.cls}`}>
+                        {py.label}
+                      </span>
+                      {ord.is_eggless_order && (
+                        <span className="rounded-full bg-emerald-600/15 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700">
+                          100% Eggless
+                        </span>
+                      )}
+                    </div>
+                    <span className="font-display text-lg">Total ₹{ord.subtotal}</span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Pickup Location + Maps */}
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-[20px] bg-[var(--card)] p-4 soft-card-shadow">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--accent)] uppercase">
+              <MapPin className="h-3.5 w-3.5" />
+              <span>Indian Bakery Counter</span>
+            </div>
+            <p className="mt-1 text-xs text-[var(--ink)]">{STORE_INFO.address}</p>
+          </div>
+          <a
+            href={STORE_INFO.mapsUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="min-h-[38px] shrink-0 rounded-full bg-[#0E0C0E] px-4 py-2 text-xs font-bold text-white"
+          >
+            Open Maps
+          </a>
         </div>
 
-        {/* Final Confirm Button with Loud Celebratory Burst */}
-        <div className="relative mt-6 flex flex-col items-center gap-3">
-          {/* Celebratory Ingredient Burst */}
-          <AnimatePresence>
-            {confirmed && !prefersReduced && (
-              <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-                {BURST_ANGLES.map((pos, i) => (
-                  <motion.img
-                    key={i}
-                    src={burstIngredients[i % burstIngredients.length]}
-                    alt=""
-                    initial={{ x: 0, y: 0, scale: 0.2, opacity: 1 }}
-                    animate={{
-                      x: pos.x,
-                      y: pos.y,
-                      rotate: pos.rot,
-                      scale: [0.3, 1.15, 0.85],
-                      opacity: [1, 1, 0],
-                    }}
-                    transition={{ duration: 1.6, ease: EASE_OUT }}
-                    className="ingredient-shadow absolute h-12 w-12 object-contain"
+        {/* Google-Compliant Private Feedback Box ("Tell the owner privately") */}
+        <form
+          onSubmit={handleFeedbackSubmit}
+          className="mt-5 rounded-[22px] bg-[var(--card)] p-4 soft-card-shadow"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-extrabold">Tell the Owner Privately</h3>
+              <p className="text-[11px] text-[var(--ink-muted)]">
+                Direct note to Indian Bakery’s owner about quality, hygiene, or service.
+              </p>
+            </div>
+            <div className="flex gap-1">
+              {[1, 2, 3, 4, 5].map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  onClick={() => setRating(n)}
+                  aria-label={`${n} stars`}
+                  className="p-0.5"
+                >
+                  <Star
+                    className={`h-4 w-4 ${
+                      n <= rating ? 'fill-[#F2B400] text-[#F2B400]' : 'text-neutral-400'
+                    }`}
                   />
-                ))}
-              </div>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="mt-3 flex flex-wrap gap-1.5">
+            {['Food & Taste', 'Packaging / Eggless', 'Delivery Speed', 'Counter Service'].map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => setCategory(cat)}
+                className={`rounded-full px-3 py-1 text-[11px] font-bold ${
+                  category === cat ? 'bg-[#0E0C0E] text-white' : 'bg-[var(--surface)] text-[var(--ink)]'
+                }`}
+              >
+                {cat}
+              </button>
+            ))}
+          </div>
+
+          <textarea
+            rows={2}
+            maxLength={500}
+            value={message}
+            onChange={(e) => {
+              setMessage(e.target.value);
+              setFbSent(false);
+            }}
+            placeholder="Share honest feedback or any order issue directly with the owner..."
+            className="mt-2.5 w-full rounded-[14px] bg-[var(--surface)] p-3 text-xs font-medium text-[var(--ink)] focus:outline-2 focus:outline-[var(--accent)]"
+          />
+
+          {fbError && <p className="mt-1.5 text-xs font-bold text-red-600">{fbError}</p>}
+
+          <AnimatePresence>
+            {fbSent && (
+              <motion.p
+                initial={{ opacity: 0, y: 4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0 }}
+                className="mt-1.5 flex items-center gap-1.5 text-xs font-bold text-emerald-700"
+              >
+                <CheckCircle2 className="h-4 w-4" />
+                <span>Sent privately to the owner’s Admin Inbox. Thank you!</span>
+              </motion.p>
             )}
           </AnimatePresence>
 
-          <motion.button
-            whileTap={PRESS_TAP}
-            onClick={handleConfirm}
-            animate={
-              confirmed && !prefersReduced
-                ? { width: 58, borderRadius: 999 }
-                : { width: '100%', borderRadius: 999 }
-            }
-            transition={SPRING_POP}
-            className={`flex min-h-[52px] items-center justify-center gap-2 font-bold text-white shadow-xl ${
-              confirmed ? 'bg-emerald-600' : 'bg-[#0E0C0E]'
-            }`}
-          >
-            {confirmed ? (
-              <Check className="h-6 w-6" />
-            ) : (
-              <span>Confirm Order & Celebrate</span>
-            )}
-          </motion.button>
-
-          <div className="flex w-full gap-2.5">
-            <button
-              onClick={() =>
-                onRequestWhatsApp
-                  ? onRequestWhatsApp(whatsappConfirmUrl)
-                  : window.open(whatsappConfirmUrl, '_blank', 'noopener,noreferrer')
-              }
-              className="flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-full bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-emerald-500"
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+            <a
+              href={`https://wa.me/${STORE_INFO.whatsappNumber}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 hover:underline"
             >
-              <MessageCircle className="h-4 w-4" />
-              <span>{user ? 'Send Ticket via WhatsApp' : 'Sign in & Send via WhatsApp'}</span>
+              <MessageCircle className="h-3.5 w-3.5" />
+              <span>Need urgent help? WhatsApp Counter</span>
+            </a>
+
+            <button
+              type="submit"
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-[#0E0C0E] px-4 text-xs font-bold text-white"
+            >
+              <Send className="h-3.5 w-3.5" />
+              <span>Send Note Privately</span>
             </button>
-            {confirmed && (
-              <button
-                onClick={onResetOrder}
-                className="min-h-[46px] rounded-full bg-[var(--surface)] px-4 py-2.5 text-xs font-bold text-[var(--ink)]"
-              >
-                New Order
-              </button>
-            )}
           </div>
-        </div>
+        </form>
       </motion.div>
     </motion.div>
   );
