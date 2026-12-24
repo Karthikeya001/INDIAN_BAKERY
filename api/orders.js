@@ -6,6 +6,7 @@ import {
   resolveServerCartItems,
 } from './_menuCatalog.js';
 import { buildServerUpiQr, normalizeUtr } from './_payments.js';
+import { sendPushNotificationToApps } from './_push.js';
 import { verifyTableToken } from './_session.js';
 import {
   evaluateZoneRules,
@@ -166,7 +167,13 @@ export default async function handler(req, res) {
         .eq('id', orderId)
         .maybeSingle();
 
-      if (fetchErr || !existing || existing.customer_sub !== user.sub) {
+      if (fetchErr) {
+        return res.status(503).json({
+          error: 'Database unavailable while verifying your order. Please retry shortly.',
+          dbUnavailable: true,
+        });
+      }
+      if (!existing || existing.customer_sub !== user.sub) {
         return res.status(404).json({ error: 'Order not found on your account.' });
       }
       if (existing.order_status === 'cancelled') {
@@ -179,12 +186,19 @@ export default async function handler(req, res) {
         return res.status(400).json({ error: 'This order is already verified as paid.' });
       }
 
-      const { data: dupUtr } = await sb
+      const { data: dupUtr, error: dupErr } = await sb
         .from('orders')
         .select('id')
-        .eq('upi_utr', cleanUtr)
+        .or(`upi_utr.eq.${cleanUtr},verified_utr.eq.${cleanUtr}`)
         .neq('id', orderId)
         .maybeSingle();
+
+      if (dupErr) {
+        return res.status(503).json({
+          error: 'Database unavailable while checking UTR uniqueness.',
+          dbUnavailable: true,
+        });
+      }
 
       if (dupUtr) {
         return res.status(400).json({
@@ -192,13 +206,38 @@ export default async function handler(req, res) {
         });
       }
 
+      // Check live stock if item sold out while customer was paying
+      let soldOutItems = [];
+      if (existing.order_mode !== 'Custom Cake' && Array.isArray(existing.items)) {
+        let liveMenu;
+        try {
+          liveMenu = await getLiveMenuMap(sb);
+        } catch {
+          return res.status(503).json({
+            error: 'Live menu unavailable while attaching UTR. Please call +91 96666 69169.',
+            dbUnavailable: true,
+          });
+        }
+        for (const it of existing.items) {
+          const live = liveMenu.get(it.id);
+          if (!live || !live.in_stock || live.is_deleted || live.is_hidden) {
+            soldOutItems.push(live?.name || it.name || it.id);
+          }
+        }
+      }
+
+      const patchPayload = {
+        upi_utr: cleanUtr,
+        payment_status: 'pending_upi_verification',
+        updated_at: new Date().toISOString(),
+      };
+      if (soldOutItems.length > 0) {
+        patchPayload.reject_reason = `Sold out during payment: ${soldOutItems.join(', ')}`.slice(0, 160);
+      }
+
       const { data: updated, error: updErr } = await sb
         .from('orders')
-        .update({
-          upi_utr: cleanUtr,
-          payment_status: 'pending_upi_verification',
-          updated_at: new Date().toISOString(),
-        })
+        .update(patchPayload)
         .eq('id', orderId)
         .eq('customer_sub', user.sub)
         .select()
@@ -213,7 +252,31 @@ export default async function handler(req, res) {
         return res.status(400).json({ error: 'Could not attach UTR to this order.' });
       }
 
-      return res.status(200).json({ order: updated });
+      const expectedAmt = updated.advance_due > 0 ? updated.advance_due : updated.subtotal;
+      await sendPushNotificationToApps(sb, {
+        appKinds: ['counter', 'owner'],
+        title:
+          soldOutItems.length > 0
+            ? `Sold-Out Conflict · ${updated.id}`
+            : `New Order UPI Check · ${updated.id}`,
+        body:
+          soldOutItems.length > 0
+            ? `UTR ${cleanUtr} received but sold out: ${soldOutItems.join(', ')}. Verify & refund if paid.`
+            : `₹${expectedAmt} (${updated.order_mode}) · ${updated.customer_name} · UTR ${cleanUtr}`,
+        url: '/counter',
+        tag: `order-utr-${updated.id}`,
+        data: { orderId: updated.id, amount: expectedAmt, soldOutConflict: soldOutItems.length > 0 },
+      });
+
+      return res.status(200).json({
+        order: updated,
+        soldOutConflict: soldOutItems.length > 0,
+        soldOutItems,
+        warning:
+          soldOutItems.length > 0
+            ? `Notice: ${soldOutItems.join(', ')} went sold out while you paid. Counter staff will check your bank credit and issue a full refund or swap.`
+            : '',
+      });
     }
 
     const idempotencyKey = getIdempotencyKey(req, body);
@@ -426,7 +489,7 @@ export default async function handler(req, res) {
         p_gps_lng: gpsLng,
         p_distance_km: zoneInfo.distanceKm,
         p_location_zone: zoneInfo.zone,
-        p_claimed_via_table_qr: viaTableQr,
+        p_claimed_via_table_qr: tableVerified,
         p_location_claim: zoneInfo.label,
         p_pickup_date: pickupDate,
         p_pickup_slot: pickupSlot,
@@ -487,6 +550,17 @@ export default async function handler(req, res) {
       } catch {
         // Best-effort telemetry log
       }
+    }
+
+    if (!deduplicated && savedOrder.payment_method === 'COD') {
+      await sendPushNotificationToApps(sb, {
+        appKinds: ['counter', 'owner'],
+        title: `New Order · ${savedOrder.id}`,
+        body: `₹${savedOrder.subtotal} (${savedOrder.order_mode}) · ${savedOrder.customer_name}`,
+        url: '/counter',
+        tag: `order-${savedOrder.id}`,
+        data: { orderId: savedOrder.id, subtotal: savedOrder.subtotal },
+      });
     }
 
     return res.status(deduplicated ? 200 : 201).json({

@@ -314,7 +314,7 @@ export function evaluateZoneRules({
     ? haversineKm(Number(settings.shop_lat), Number(settings.shop_lng), gpsLat, gpsLng)
     : null;
 
-  if (orderMode === 'Dine-In' && viaTableQr) {
+  if (orderMode === 'Dine-In' && viaTableQr && tableVerified) {
     return {
       zone: 'table_qr',
       distanceKm: distanceKm ?? 0,
@@ -322,10 +322,8 @@ export function evaluateZoneRules({
       deliveryAllowed: false,
       prepayRequired: false,
       claimedTableQr: true,
-      tableSignatureValid: Boolean(tableVerified),
-      label: tableVerified
-        ? 'Table QR Claimed (signed link) · Pay at Counter after staff confirm'
-        : 'Table QR Claimed · Pay at Counter after staff confirm',
+      tableSignatureValid: true,
+      label: 'Table QR Claimed (signed link) · Pay at Counter after staff confirm',
     };
   }
 
@@ -337,8 +335,10 @@ export function evaluateZoneRules({
       deliveryAllowed: false,
       prepayRequired: false,
       claimedTableQr: false,
-      label:
-        distanceKm !== null
+      tableSignatureValid: false,
+      label: viaTableQr
+        ? 'Unverified Table Claim · Pay at Counter after staff confirm'
+        : distanceKm !== null
           ? `GPS Claim (${distanceKm} km) · Pay at Counter after staff confirm`
           : 'Counter Order · Pay at Counter after staff confirm',
     };

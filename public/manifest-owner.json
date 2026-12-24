@@ -1,0 +1,26 @@
+{
+  "id": "/owner",
+  "name": "Indian Bakery — Owner",
+  "short_name": "IB Owner",
+  "description": "Owner console for Indian Bakery: today's received money, store controls, problems needing attention, menu, settings, and closing summary.",
+  "start_url": "/owner",
+  "scope": "/owner",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#17120F",
+  "theme_color": "#17120F",
+  "icons": [
+    {
+      "src": "/icons/owner-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icons/owner-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

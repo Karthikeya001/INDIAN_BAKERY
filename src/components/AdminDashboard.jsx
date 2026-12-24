@@ -450,6 +450,21 @@ export default function AdminDashboard({
             </AnimatePresence>
 
             {isOwner && (
+              <a
+                href="/owner"
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-[#F2B400] px-3.5 text-xs font-extrabold text-[#17120F]"
+              >
+                <span>Owner App</span>
+              </a>
+            )}
+            <a
+              href="/counter"
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-emerald-600 px-3.5 text-xs font-extrabold text-white"
+            >
+              <span>Counter App</span>
+            </a>
+
+            {isOwner && (
               <button
                 type="button"
                 onClick={() => setActivityOpen(true)}

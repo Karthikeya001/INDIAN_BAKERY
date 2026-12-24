@@ -3,7 +3,11 @@ export function normalizeUtr(raw) {
     .trim()
     .toUpperCase()
     .replace(/[^A-Z0-9]/g, '');
-  return /^[A-Z0-9]{10,22}$/.test(clean) ? clean : '';
+  if (!/^[A-Z0-9]{10,22}$/.test(clean)) return '';
+  // Reject repeated single-char dummy strings (e.g. 000000000000, AAAAAAAAAAAA) and obvious test sequences
+  if (/^([A-Z0-9])\1+$/.test(clean)) return '';
+  if (/^(012345678901|123456789012|1234567890|987654321012|ABCDEFGHIJ)$/.test(clean)) return '';
+  return clean;
 }
 
 export function getExpectedPaymentAmount(order) {

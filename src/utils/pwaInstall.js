@@ -1,0 +1,93 @@
+import { urlBase64ToUint8Array } from './counterAlerts';
+
+export function isStandalonePwa() {
+  if (typeof window === 'undefined') return false;
+  return (
+    window.matchMedia?.('(display-mode: standalone)').matches ||
+    window.navigator?.standalone === true
+  );
+}
+
+export function getInstallPlatform() {
+  if (typeof navigator === 'undefined') return 'desktop';
+  const ua = navigator.userAgent || '';
+  if (/iPhone|iPad|iPod/i.test(ua)) return 'ios';
+  if (/Android/i.test(ua)) return 'android';
+  return 'desktop';
+}
+
+export async function registerAppServiceWorker({ swPath, scope }) {
+  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) {
+    return null;
+  }
+  try {
+    const reg = await navigator.serviceWorker.register(swPath, {
+      scope,
+      updateViaCache: 'none',
+    });
+    return reg;
+  } catch {
+    return null;
+  }
+}
+
+export async function requestCounterWakeLock() {
+  if (typeof navigator === 'undefined' || !('wakeLock' in navigator)) {
+    return { supported: false, sentinel: null };
+  }
+  try {
+    const sentinel = await navigator.wakeLock.request('screen');
+    return { supported: true, sentinel };
+  } catch {
+    return { supported: true, sentinel: null };
+  }
+}
+
+export async function subscribeDevicePush({ swPath, scope, appKind, publicVapidKey }) {
+  if (typeof window === 'undefined' || !('Notification' in window) || !('serviceWorker' in navigator)) {
+    return { ok: false, error: 'Push notifications are not supported in this browser.' };
+  }
+  if (!publicVapidKey) {
+    return {
+      ok: false,
+      error: 'Push keys (VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY) are not configured on Vercel yet.',
+    };
+  }
+
+  const permission = await Notification.requestPermission();
+  if (permission !== 'granted') {
+    return {
+      ok: false,
+      error: 'Notification permission denied. Enable notifications in browser/iPhone Settings.',
+    };
+  }
+
+  const reg = (await registerAppServiceWorker({ swPath, scope })) || (await navigator.serviceWorker.ready);
+  if (!reg || !reg.pushManager) {
+    return { ok: false, error: 'Service worker push manager is unavailable (on iPhone, install to Home Screen first).' };
+  }
+
+  let sub = await reg.pushManager.getSubscription();
+  if (!sub) {
+    sub = await reg.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: urlBase64ToUint8Array(publicVapidKey),
+    });
+  }
+
+  const res = await fetch('/api/admin', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify({
+      action: 'subscribe_push',
+      appKind,
+      subscription: sub.toJSON(),
+    }),
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    return { ok: false, error: json.error || 'Could not register push subscription.' };
+  }
+  return { ok: true, subscription: sub };
+}
