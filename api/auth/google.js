@@ -1,6 +1,6 @@
 import { OAuth2Client } from 'google-auth-library';
 import { buildSessionCookie, signSession } from '../_session.js';
-import { getSupabase } from '../_supabase.js';
+import { getSupabase, isOwnerEmail } from '../_supabase.js';
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
@@ -37,8 +37,7 @@ export default async function handler(req, res) {
       return res.status(401).json({ error: 'Google account could not be verified' });
     }
 
-    const ownerEmail = (process.env.OWNER_EMAIL || '').trim().toLowerCase();
-    const isOwner = Boolean(ownerEmail && payload.email.toLowerCase() === ownerEmail);
+    const isOwner = isOwnerEmail(payload.email);
 
     const safeUser = {
       sub: String(payload.sub),
@@ -51,30 +50,34 @@ export default async function handler(req, res) {
 
     const sb = getSupabase();
     if (sb) {
-      const { data: existingCust } = await sb
-        .from('customers')
-        .select('sub, is_blocked, block_reason')
-        .eq('sub', safeUser.sub)
-        .maybeSingle();
+      try {
+        const { data: existingCust } = await sb
+          .from('customers')
+          .select('sub, is_blocked, block_reason')
+          .eq('sub', safeUser.sub)
+          .maybeSingle();
 
-      if (existingCust?.is_blocked && !isOwner) {
-        return res.status(403).json({
-          error:
-            existingCust.block_reason ||
-            'Your account has been restricted by Indian Bakery counter.',
-        });
+        if (existingCust?.is_blocked && !isOwner) {
+          return res.status(403).json({
+            error:
+              existingCust.block_reason ||
+              'Your account has been restricted by Indian Bakery counter.',
+          });
+        }
+
+        await sb.from('customers').upsert(
+          {
+            sub: safeUser.sub,
+            email: safeUser.email,
+            name: safeUser.name,
+            picture: safeUser.picture,
+            last_seen_at: new Date().toISOString(),
+          },
+          { onConflict: 'sub' }
+        );
+      } catch {
+        // Allow auth session creation even if customers table is not seeded yet
       }
-
-      await sb.from('customers').upsert(
-        {
-          sub: safeUser.sub,
-          email: safeUser.email,
-          name: safeUser.name,
-          picture: safeUser.picture,
-          last_seen_at: new Date().toISOString(),
-        },
-        { onConflict: 'sub' }
-      );
     }
 
     let token;

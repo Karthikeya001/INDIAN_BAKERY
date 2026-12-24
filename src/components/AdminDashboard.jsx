@@ -31,7 +31,13 @@ const TABS = [
   { id: 'settings', label: 'Shop & GPS', icon: Settings },
 ];
 
-export default function AdminDashboard({ user, onAuthChange, onBackToStore, onRefreshStore }) {
+export default function AdminDashboard({
+  user,
+  authMeta = { authConfigured: true, ownerConfigured: true },
+  onAuthChange,
+  onBackToStore,
+  onRefreshStore,
+}) {
   const [tab, setTab] = useState('orders');
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -152,8 +158,21 @@ export default function AdminDashboard({ user, onAuthChange, onBackToStore, onRe
     );
   }, [data, custQuery]);
 
+  const handleSwitchAccount = async () => {
+    try {
+      await fetch('/api/auth/logout', { method: 'POST', credentials: 'include' });
+    } catch {
+      // Ignore network errors on sign out
+    }
+    if (window.google?.accounts?.id) {
+      window.google.accounts.id.disableAutoSelect();
+    }
+    onAuthChange(null);
+  };
+
   // Owner Gate Screen (for non-signed-in or non-owner Google accounts)
   if (!user || !user.isOwner) {
+    const missingClientId = !import.meta.env.VITE_GOOGLE_CLIENT_ID;
     return (
       <div className="min-h-screen bg-[#120D0A] px-4 py-12 text-white">
         <div className="mx-auto max-w-md rounded-[28px] border border-[#D1AE6E]/35 bg-[#1D1612] p-6 text-center shadow-2xl">
@@ -162,16 +181,39 @@ export default function AdminDashboard({ user, onAuthChange, onBackToStore, onRe
           </div>
           <h1 className="font-display mt-3 text-2xl uppercase">Owner Console Protected</h1>
           <p className="mt-2 text-xs leading-relaxed text-white/75">
-            {user
-              ? `Signed in as ${user.email}, which is not configured as OWNER_EMAIL on the server.`
-              : 'Sign in with the verified bakery owner Google account (OWNER_EMAIL) to view orders, UPI UTR verifications, stock, customers, and analytics.'}
+            {!authMeta.ownerConfigured
+              ? 'OWNER_EMAIL is not configured in Vercel Environment Variables yet. Add your Gmail under Settings → Environment Variables → OWNER_EMAIL, then click Redeploy in Vercel.'
+              : user
+                ? `Signed in as ${user.email}, which does not match OWNER_EMAIL on the server.`
+                : 'Sign in with the verified bakery owner Google account (OWNER_EMAIL) to view orders, UPI UTR verifications, stock, customers, and analytics.'}
           </p>
-          <div className="mt-5 flex justify-center">
-            <GoogleOneTap user={user} onAuthChange={onAuthChange} promptEnabled={true} />
+
+          {missingClientId && (
+            <p className="mt-3 rounded-[14px] bg-red-500/20 px-3 py-2 text-[11px] font-semibold text-red-200">
+              VITE_GOOGLE_CLIENT_ID was missing when Vercel built this site. Check Environment Variables and Redeploy.
+            </p>
+          )}
+
+          {!authMeta.authConfigured && (
+            <p className="mt-3 rounded-[14px] bg-red-500/20 px-3 py-2 text-[11px] font-semibold text-red-200">
+              GOOGLE_CLIENT_ID or SESSION_SECRET is missing on the Vercel server.
+            </p>
+          )}
+
+          <div className="mt-5 flex flex-col items-center gap-3">
+            <GoogleOneTap user={user} onAuthChange={onAuthChange} promptEnabled={!user} />
+            {user && (
+              <button
+                onClick={handleSwitchAccount}
+                className="inline-flex min-h-[40px] items-center justify-center rounded-full bg-[#F2B400] px-5 text-xs font-extrabold text-[#17120F] transition hover:brightness-105"
+              >
+                Sign Out &amp; Switch Google Account
+              </button>
+            )}
           </div>
           <button
             onClick={onBackToStore}
-            className="mt-6 inline-flex min-h-[42px] items-center gap-2 rounded-full bg-white/12 px-5 text-xs font-bold text-white hover:bg-white/20"
+            className="mt-5 inline-flex min-h-[42px] items-center gap-2 rounded-full bg-white/12 px-5 text-xs font-bold text-white hover:bg-white/20"
           >
             <ArrowLeft className="h-4 w-4" />
             <span>Back to Customer Storefront</span>

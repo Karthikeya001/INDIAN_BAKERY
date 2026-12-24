@@ -23,6 +23,26 @@ export function getSupabase() {
   return cachedClient;
 }
 
+export function getOwnerEmails() {
+  const raw = (process.env.OWNER_EMAIL || '').trim();
+  if (!raw) return [];
+  return raw
+    .split(/[,;\s]+/)
+    .map((e) => e.replace(/^['"]|['"]$/g, '').trim().toLowerCase())
+    .filter(Boolean);
+}
+
+export function isOwnerConfigured() {
+  return getOwnerEmails().length > 0;
+}
+
+export function isOwnerEmail(email) {
+  if (!email || typeof email !== 'string') return false;
+  const normalized = email.trim().toLowerCase();
+  const owners = getOwnerEmails();
+  return owners.includes(normalized);
+}
+
 export function getSessionFromRequest(req) {
   const cookies = parseCookies(req.headers?.cookie || '');
   const token = cookies[SESSION_COOKIE_NAME];
@@ -30,9 +50,7 @@ export function getSessionFromRequest(req) {
   if (!session) return null;
 
   // Re-evaluate owner status against live OWNER_EMAIL on every API call
-  const ownerEmail = (process.env.OWNER_EMAIL || '').trim().toLowerCase();
-  const isOwner = Boolean(ownerEmail && session.email?.toLowerCase() === ownerEmail);
-  return { ...session, isOwner };
+  return { ...session, isOwner: isOwnerEmail(session.email) };
 }
 
 export async function requireAuthenticatedCustomer(req, res) {

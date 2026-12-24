@@ -137,6 +137,7 @@ export default function App() {
   const [orderSummary, setOrderSummary] = useState(null);
   const [flyingItem, setFlyingItem] = useState(null);
   const [user, setUser] = useState(null);
+  const [authMeta, setAuthMeta] = useState({ authConfigured: true, ownerConfigured: true });
   const [signInGateOpen, setSignInGateOpen] = useState(false);
   const [introCooldown, setIntroCooldown] = useState(false);
   const [entranceSeq, setEntranceSeq] = useState(0);
@@ -176,6 +177,12 @@ export default function App() {
     fetch('/api/auth/me', { credentials: 'include' })
       .then((res) => (res.ok ? res.json() : { user: null }))
       .then((data) => {
+        if (typeof data?.authConfigured === 'boolean' || typeof data?.ownerConfigured === 'boolean') {
+          setAuthMeta({
+            authConfigured: data.authConfigured !== false,
+            ownerConfigured: data.ownerConfigured !== false,
+          });
+        }
         if (data?.user) setUser(data.user);
       })
       .catch(() => {
@@ -486,6 +493,7 @@ export default function App() {
     return (
       <AdminDashboard
         user={user}
+        authMeta={authMeta}
         onAuthChange={setUser}
         onRefreshStore={refreshLiveStore}
         onBackToStore={() => {
