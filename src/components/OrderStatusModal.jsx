@@ -67,6 +67,10 @@ export default function OrderStatusModal({ user, storeSettings, onRequireSignIn,
   const handleFeedbackSubmit = async (e) => {
     e.preventDefault();
     setFbError('');
+    if (!user) {
+      if (onRequireSignIn) onRequireSignIn();
+      return;
+    }
     if (message.trim().length < 5) {
       setFbError('Please write a short note (at least 5 characters).');
       return;

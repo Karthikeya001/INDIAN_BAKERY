@@ -59,9 +59,9 @@ export function computeClientZone({ orderMode, viaTableQr, gps, settings }) {
       zone: 'gps_denied',
       distanceKm: null,
       codAllowed: false,
-      deliveryAllowed: !isCustomCake,
+      deliveryAllowed: false,
       prepayRequired: true,
-      label: `Verify GPS for ${codRadius} km COD, or prepay via UPI`,
+      label: `Share GPS to unlock ${codRadius} km COD / delivery, or prepay UPI for Pickup`,
     };
   }
 

@@ -225,13 +225,20 @@ export function resolveServerCartItems(rawItems, liveMenuMap) {
     const matchedSize =
       catalogItem.sizes.find((s) => s.label === sizeLabel) || catalogItem.sizes[0];
 
-    const variant = String(raw.selectedVariant || catalogItem.variants[0] || 'Classic').slice(0, 50);
+    const allowedVariants = Array.isArray(catalogItem.variants) && catalogItem.variants.length > 0
+      ? catalogItem.variants
+      : ['Classic'];
+    const rawVariant = String(raw.selectedVariant || '').trim().slice(0, 50);
+    const variant =
+      allowedVariants.find((v) => v.toLowerCase() === rawVariant.toLowerCase()) ||
+      allowedVariants[0];
+
     const note = String(raw.personalNote || '').trim().slice(0, 120);
     if (/eggless/i.test(variant) || /eggless/i.test(note) || /eggless/i.test(catalogItem.name)) {
       hasEggless = true;
     }
 
-    const unitPrice = Math.max(20, catalogItem.price + Number(matchedSize?.delta || 0));
+    const unitPrice = Math.max(10, catalogItem.price + Number(matchedSize?.delta || 0));
     const lineTotal = unitPrice * qty;
     subtotal += lineTotal;
 

@@ -66,6 +66,38 @@ export function verifySession(token) {
   }
 }
 
+export function normalizeTableCode(raw) {
+  const clean = String(raw || '')
+    .replace(/^table\s*/i, '')
+    .trim();
+  return /^[a-zA-Z0-9-]{1,10}$/.test(clean) ? clean.toUpperCase() : '';
+}
+
+export function signTableToken(tableCode) {
+  const clean = normalizeTableCode(tableCode);
+  if (!clean) return '';
+  return crypto
+    .createHmac('sha256', getSecret())
+    .update(`ib_table:${clean}`)
+    .digest('base64url')
+    .slice(0, 16);
+}
+
+export function verifyTableToken(tableLabelOrCode, sig) {
+  const clean = normalizeTableCode(tableLabelOrCode);
+  if (!clean || !sig || typeof sig !== 'string') return false;
+  let expected;
+  try {
+    expected = signTableToken(clean);
+  } catch {
+    return false;
+  }
+  const a = Buffer.from(sig.trim());
+  const b = Buffer.from(expected);
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
 export function parseCookies(cookieHeader = '') {
   const cookies = {};
   if (!cookieHeader || typeof cookieHeader !== 'string') return cookies;

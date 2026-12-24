@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { CANONICAL_CATALOG, getLiveMenuMap } from './_menuCatalog.js';
+import { normalizeTableCode, signTableToken } from './_session.js';
 import {
   getIstStoreStatus,
   getStoreSettings,
@@ -210,7 +211,10 @@ export default async function handler(req, res) {
     const action = String(body.action || '');
 
     if (action === 'update_order') {
-      const orderId = String(body.orderId || '').slice(0, 40);
+      const orderId = String(body.orderId || '').trim().slice(0, 40);
+      if (!orderId) {
+        return res.status(400).json({ error: 'Missing order ID.' });
+      }
       const patch = { updated_at: new Date().toISOString() };
       if (
         ['new', 'accepted', 'preparing', 'ready', 'completed', 'cancelled'].includes(
@@ -249,6 +253,30 @@ export default async function handler(req, res) {
       }
 
       if (error) return res.status(400).json({ error: 'Order update failed.' });
+
+      // Recompute customer lifetime totals whenever order_status changes so cancelled orders do not stay counted
+      if (patch.order_status && data?.customer_sub) {
+        try {
+          const { data: activeOrders } = await sb
+            .from('orders')
+            .select('subtotal, order_status')
+            .eq('customer_sub', data.customer_sub);
+          if (Array.isArray(activeOrders)) {
+            const counted = activeOrders.filter((o) => o.order_status !== 'cancelled');
+            const totalSpent = counted.reduce((sum, o) => sum + (Number(o.subtotal) || 0), 0);
+            await sb
+              .from('customers')
+              .update({
+                orders_count: counted.length,
+                total_spent: totalSpent,
+              })
+              .eq('sub', data.customer_sub);
+          }
+        } catch {
+          // Do not fail primary order status update if customer stats sync fails
+        }
+      }
+
       await logOwnerActivity(
         sb,
         owner.email,
@@ -256,6 +284,24 @@ export default async function handler(req, res) {
         `Order ${orderId}: ${[patch.order_status, patch.payment_status].filter(Boolean).join(' · ')}`
       );
       return res.status(200).json({ order: data });
+    }
+
+    if (action === 'sign_table_qr') {
+      const cleanTable = normalizeTableCode(body.tableCode || '');
+      if (!cleanTable) {
+        return res
+          .status(400)
+          .json({ error: 'Table code must be 1 to 10 letters, numbers, or dashes.' });
+      }
+      const sig = signTableToken(cleanTable);
+      if (!sig) {
+        return res.status(500).json({ error: 'SESSION_SECRET is missing on the server.' });
+      }
+      return res.status(200).json({
+        tableCode: cleanTable,
+        sig,
+        url: `/?table=${encodeURIComponent(cleanTable)}&sig=${encodeURIComponent(sig)}`,
+      });
     }
 
     if (action === 'upload_media') {
@@ -572,6 +618,7 @@ export default async function handler(req, res) {
     }
 
     if (action === 'update_settings') {
+      const currentSettings = await getStoreSettings(sb);
       const patch = { updated_at: new Date().toISOString() };
       if (['auto', 'open', 'closed'].includes(body.manualOpenOverride)) {
         patch.manual_open_override = body.manualOpenOverride;
@@ -597,7 +644,9 @@ export default async function handler(req, res) {
         nextPrepay = r;
         patch.prepay_radius_km = r;
       }
-      if (nextCod !== null && nextPrepay !== null && nextCod > nextPrepay) {
+      const effectiveCod = nextCod ?? Number(currentSettings.cod_radius_km ?? 5);
+      const effectivePrepay = nextPrepay ?? Number(currentSettings.prepay_radius_km ?? 15);
+      if (effectiveCod > effectivePrepay) {
         return res
           .status(400)
           .json({ error: 'COD radius cannot exceed the max Prepay delivery radius.' });

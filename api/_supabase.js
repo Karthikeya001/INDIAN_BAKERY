@@ -142,12 +142,22 @@ export function haversineKm(lat1, lng1, lat2, lng2) {
  * - 5..15 km or GPS denied: COD blocked -> UPI + UTR Prepay required
  * - > 15 km: Delivery blocked -> Counter Pickup / Custom Cake only with UPI + UTR Prepay
  */
-export function evaluateZoneRules({ orderMode, viaTableQr, gpsLat, gpsLng, settings }) {
+export function evaluateZoneRules({
+  orderMode,
+  viaTableQr,
+  tableVerified = false,
+  gpsLat,
+  gpsLng,
+  settings,
+}) {
   const codRadius = Number(settings?.cod_radius_km ?? 5);
   const prepayRadius = Number(settings?.prepay_radius_km ?? 15);
   const isCustomCake = orderMode === 'Custom Cake';
+  const deliveryEnabled = Boolean(settings?.delivery_enabled ?? true);
 
   const hasValidGps =
+    typeof gpsLat === 'number' &&
+    typeof gpsLng === 'number' &&
     Number.isFinite(gpsLat) &&
     Number.isFinite(gpsLng) &&
     gpsLat >= -90 &&
@@ -159,7 +169,9 @@ export function evaluateZoneRules({ orderMode, viaTableQr, gpsLat, gpsLng, setti
     ? haversineKm(Number(settings.shop_lat), Number(settings.shop_lng), gpsLat, gpsLng)
     : null;
 
-  if (viaTableQr && orderMode === 'Dine-In') {
+  // Table QR COD requires either a server-signed QR token or GPS inside the local COD radius
+  const inShopByGps = distanceKm !== null && distanceKm <= codRadius;
+  if (viaTableQr && orderMode === 'Dine-In' && (tableVerified || inShopByGps)) {
     return {
       zone: 'table_qr',
       distanceKm: distanceKm ?? 0,
@@ -175,9 +187,9 @@ export function evaluateZoneRules({ orderMode, viaTableQr, gpsLat, gpsLng, setti
       zone: 'gps_denied',
       distanceKm: null,
       codAllowed: false,
-      deliveryAllowed: !isCustomCake,
+      deliveryAllowed: false,
       prepayRequired: true,
-      label: 'Location not shared · UPI Prepay required to confirm',
+      label: 'Location not shared · Share GPS for delivery, or UPI Prepay for Counter Pickup / Custom Cake',
     };
   }
 
@@ -186,7 +198,7 @@ export function evaluateZoneRules({ orderMode, viaTableQr, gpsLat, gpsLng, setti
       zone: 'local_cod',
       distanceKm,
       codAllowed: !isCustomCake,
-      deliveryAllowed: Boolean(settings.delivery_enabled),
+      deliveryAllowed: deliveryEnabled && !isCustomCake,
       prepayRequired: isCustomCake,
       label: isCustomCake
         ? `Within ${codRadius} km (${distanceKm} km) · Custom Cake advance via UPI required`
@@ -199,7 +211,7 @@ export function evaluateZoneRules({ orderMode, viaTableQr, gpsLat, gpsLng, setti
       zone: 'prepay_15km',
       distanceKm,
       codAllowed: false,
-      deliveryAllowed: Boolean(settings.delivery_enabled),
+      deliveryAllowed: deliveryEnabled && !isCustomCake,
       prepayRequired: true,
       label: `${distanceKm} km away (${codRadius}–${prepayRadius} km zone) · UPI Prepay required`,
     };

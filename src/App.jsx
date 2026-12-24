@@ -77,6 +77,11 @@ export default function App() {
     const t = new URLSearchParams(window.location.search).get('table') || '';
     return /^[a-zA-Z0-9-]{1,10}$/.test(t) ? t : '';
   });
+  const [tableSig] = useState(() => {
+    if (typeof window === 'undefined') return '';
+    const s = new URLSearchParams(window.location.search).get('sig') || '';
+    return /^[A-Za-z0-9_-]{16,128}$/.test(s) ? s : '';
+  });
 
   // Skip the door intro immediately for /admin or Table QR links (?table=...)
   const [showEntrance, setShowEntrance] = useState(() => {
@@ -553,6 +558,7 @@ export default function App() {
   };
 
   const handleAddCombo = (combo, e) => {
+    if (combo?.inStock === false) return;
     const rect = e?.currentTarget?.getBoundingClientRect();
     handleAddToCart(
       {
@@ -1099,9 +1105,24 @@ export default function App() {
             {[
               ...(activeOffers.combos || []).map((c) => ({
                 ...c,
+                inStock: c.inStock !== false,
                 colour: { light: '#5C2D16', dark: '#291207' },
               })),
-              ...REAL_COMBOS,
+              ...REAL_COMBOS.filter((c) => {
+                const ov = menuOverrides[c.id];
+                return !(ov?.isHidden || ov?.isDeleted);
+              }).map((c) => {
+                const ov = menuOverrides[c.id];
+                if (!ov) return { ...c, inStock: true };
+                const nextImg = ov.imageUrl && ov.imageUrl.trim() ? ov.imageUrl : c.image;
+                return {
+                  ...c,
+                  name: ov.name || c.name,
+                  price: ov.price ?? c.price,
+                  inStock: ov.inStock !== false,
+                  image: nextImg,
+                };
+              }),
             ].map((combo) => (
               <div
                 key={combo.id}
@@ -1132,15 +1153,20 @@ export default function App() {
                 <div className="mt-4 flex items-center justify-between border-t border-white/15 pt-3">
                   <span className="font-display text-2xl">₹{combo.price}</span>
                   <motion.button
-                    whileTap={PRESS_TAP}
+                    whileTap={combo.inStock === false ? undefined : PRESS_TAP}
+                    disabled={combo.inStock === false}
                     onClick={(e) => handleAddCombo(combo, e)}
                     className={`flex min-h-[40px] items-center gap-1.5 rounded-full px-4 text-xs font-bold transition ${
-                      justAddedId === combo.id
-                        ? 'bg-emerald-500 text-white'
-                        : 'bg-white text-[#0E0C0E]'
+                      combo.inStock === false
+                        ? 'cursor-not-allowed bg-white/20 text-white/60'
+                        : justAddedId === combo.id
+                          ? 'bg-emerald-500 text-white'
+                          : 'bg-white text-[#0E0C0E]'
                     }`}
                   >
-                    {justAddedId === combo.id ? (
+                    {combo.inStock === false ? (
+                      <span>Sold Out</span>
+                    ) : justAddedId === combo.id ? (
                       <>
                         <Check className="h-3.5 w-3.5" />
                         <span>Added!</span>
@@ -1417,6 +1443,7 @@ export default function App() {
             storeStatus={storeStatus}
             storeSettings={storeSettings}
             tableQrCode={tableQrCode}
+            tableSig={tableSig}
             onUpdateQty={handleUpdateQty}
             onAddProduct={(item) => handleAddToCart(item)}
             onClearCart={() => setCart([])}

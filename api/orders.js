@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { CUSTOM_CAKE_WEIGHTS, getLiveMenuMap, resolveServerCartItems } from './_menuCatalog.js';
+import { verifyTableToken } from './_session.js';
 import {
   evaluateZoneRules,
   getIstStoreStatus,
@@ -111,6 +112,8 @@ export default async function handler(req, res) {
     const pickupDate = String(body.pickupDate || '').trim().slice(0, 20);
     const pickupSlot = String(body.pickupSlot || '').trim().slice(0, 40);
     const viaTableQr = Boolean(body.viaTableQr && tableNumber);
+    const tableSig = String(body.tableSig || '').trim().slice(0, 64);
+    const tableVerified = viaTableQr && verifyTableToken(tableNumber, tableSig);
 
     if (orderMode === 'Dine-In' && !tableNumber) {
       return res.status(400).json({ error: 'Table number is required for Dine-In orders.' });
@@ -133,12 +136,19 @@ export default async function handler(req, res) {
       });
     }
 
-    const gpsLat = body.gpsLat === null || body.gpsLat === undefined ? null : Number(body.gpsLat);
-    const gpsLng = body.gpsLng === null || body.gpsLng === undefined ? null : Number(body.gpsLng);
+    const parseCoord = (v) => {
+      if (v === null || v === undefined || typeof v === 'boolean') return null;
+      if (typeof v === 'string' && v.trim() === '') return null;
+      const n = Number(v);
+      return Number.isFinite(n) ? n : null;
+    };
+    const gpsLat = parseCoord(body.gpsLat);
+    const gpsLng = parseCoord(body.gpsLng);
 
     const zoneInfo = evaluateZoneRules({
       orderMode,
       viaTableQr,
+      tableVerified,
       gpsLat,
       gpsLng,
       settings,
@@ -146,7 +156,10 @@ export default async function handler(req, res) {
 
     if (orderMode === '5km Delivery' && !zoneInfo.deliveryAllowed) {
       return res.status(400).json({
-        error: `You are ${zoneInfo.distanceKm} km away (delivery max ${settings.prepay_radius_km} km). Choose Counter Pickup or Custom Cake Pre-Order.`,
+        error:
+          zoneInfo.distanceKm === null
+            ? 'Please share your GPS location to verify delivery within 15 km, or choose Counter Pickup.'
+            : `You are ${zoneInfo.distanceKm} km away (delivery max ${settings.prepay_radius_km} km). Choose Counter Pickup or Custom Cake Pre-Order.`,
       });
     }
 
@@ -204,7 +217,7 @@ export default async function handler(req, res) {
     const advancePct = Number(settings.custom_cake_advance_pct || 50);
     const advanceDue =
       orderMode === 'Custom Cake'
-        ? Math.max(200, Math.round((subtotal * advancePct) / 100))
+        ? Math.min(subtotal, Math.max(200, Math.round((subtotal * advancePct) / 100)))
         : paymentMethod === 'UPI_UTR'
           ? subtotal
           : 0;
@@ -243,7 +256,7 @@ export default async function handler(req, res) {
     const orderId = makeOrderId();
     const paymentStatus = paymentMethod === 'UPI_UTR' ? 'pending_upi_verification' : 'unpaid_cod';
 
-    // Ensure customer row exists / updated before inserting order
+    // Ensure customer row exists before inserting order (foreign key target), without bumping totals yet
     const { data: custRow } = await sb
       .from('customers')
       .select('orders_count, total_spent')
@@ -257,8 +270,8 @@ export default async function handler(req, res) {
         name: customerName,
         picture: user.picture || '',
         phone: customerPhone,
-        orders_count: (custRow?.orders_count || 0) + 1,
-        total_spent: (custRow?.total_spent || 0) + subtotal,
+        orders_count: custRow?.orders_count || 0,
+        total_spent: custRow?.total_spent || 0,
         last_seen_at: new Date().toISOString(),
       },
       { onConflict: 'sub' }
@@ -283,8 +296,8 @@ export default async function handler(req, res) {
         upi_utr: upiUtr,
         payment_status: paymentStatus,
         order_status: 'new',
-        gps_lat: Number.isFinite(gpsLat) ? gpsLat : null,
-        gps_lng: Number.isFinite(gpsLng) ? gpsLng : null,
+        gps_lat: gpsLat,
+        gps_lng: gpsLng,
         distance_km: zoneInfo.distanceKm,
         location_zone: zoneInfo.zone,
         pickup_date: pickupDate,
@@ -295,8 +308,23 @@ export default async function handler(req, res) {
       .single();
 
     if (insertErr) {
+      if (insertErr.code === '23505') {
+        return res.status(400).json({
+          error: 'This UPI UTR number has already been used for another active order.',
+        });
+      }
       return res.status(500).json({ error: 'Could not save order. Please try again.' });
     }
+
+    // Increment customer order counts only AFTER order insert succeeded
+    await sb
+      .from('customers')
+      .update({
+        orders_count: (custRow?.orders_count || 0) + 1,
+        total_spent: (custRow?.total_spent || 0) + subtotal,
+        last_seen_at: new Date().toISOString(),
+      })
+      .eq('sub', user.sub);
 
     await sb.from('analytics_events').insert({
       event_type: 'order_submitted',
