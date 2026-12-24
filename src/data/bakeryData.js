@@ -716,6 +716,46 @@ export const PRODUCTS = [
     weeklyOrders: [36, 44, 48, 53, 66, 89, 95],
     monthlyOrders: [265, 310, 360, 431],
   },
+  {
+    id: 'chocolate-melody',
+    slug: 'chocolate-melody',
+    name: 'chocolate - melody',
+    shortWord: 'MELODY',
+    category: 'Pastries & Jars',
+    price: 1,
+    swiggyPrice: 1,
+    badge: '₹1 Sweet',
+    veg: true,
+    egglessOption: true,
+    bestseller: false,
+    inStock: true,
+    stockLabel: 'Counter Sweet',
+    oneLine: 'Classic caramel-coated chocolate melody bite for quick counter & UPI orders.',
+    description:
+      'chocolate - melody sweet bite available at ₹1 for counter, dine-in, and delivery checkout.',
+    colourWorld: {
+      light: '#6D3418',
+      dark: '#381607',
+      accent: '#FBBF24',
+    },
+    sceneImage: '/assets/scenes/fudge-chocolate-brownie.webp',
+    cutoutImage: '/assets/cutouts/fudge-chocolate-brownie.webp',
+    ingredients: [
+      '/assets/ingredients/chocolate-chunk.webp',
+      '/assets/ingredients/hazelnut.webp',
+    ],
+    ingredientList: [
+      'Rich chocolate shell',
+      'Smooth caramel centre',
+    ],
+    dietaryNote: '100% Vegetarian.',
+    sizes: [
+      { id: 'single', label: '1 Piece', detail: 'Counter price', price: 1 },
+    ],
+    variants: ['Classic', 'Eggless'],
+    weeklyOrders: [10, 12, 14, 15, 18, 22, 25],
+    monthlyOrders: [60, 75, 90, 110],
+  },
 ];
 
 export const REAL_COMBOS = [

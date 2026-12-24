@@ -1015,8 +1015,8 @@ export default async function handler(req, res) {
       if (typeof body.isHidden === 'boolean') patch.is_hidden = body.isHidden;
       if (body.price !== undefined) {
         const p = Number(body.price);
-        if (!Number.isInteger(p) || p < 10 || p > 25000) {
-          return res.status(400).json({ error: 'Price must be an integer between ₹10 and ₹25,000.' });
+        if (!Number.isInteger(p) || p < 1 || p > 25000) {
+          return res.status(400).json({ error: 'Price must be an integer between ₹1 and ₹25,000.' });
         }
         patch.price = p;
       }
@@ -1457,8 +1457,8 @@ export default async function handler(req, res) {
       if (name.length < 2) {
         return res.status(400).json({ error: 'Dish name must be at least 2 characters.' });
       }
-      if (!Number.isInteger(price) || price < 10 || price > 25000) {
-        return res.status(400).json({ error: 'Price must be an integer between ₹10 and ₹25,000.' });
+      if (!Number.isInteger(price) || price < 1 || price > 25000) {
+        return res.status(400).json({ error: 'Price must be an integer between ₹1 and ₹25,000.' });
       }
       const slug = name
         .toLowerCase()
@@ -1542,8 +1542,8 @@ export default async function handler(req, res) {
       let price = null;
       if (kind === 'combo') {
         price = Number(body.price);
-        if (!Number.isInteger(price) || price < 10 || price > 25000) {
-          return res.status(400).json({ error: 'Combo price must be an integer between ₹10 and ₹25,000.' });
+        if (!Number.isInteger(price) || price < 1 || price > 25000) {
+          return res.status(400).json({ error: 'Combo price must be an integer between ₹1 and ₹25,000.' });
         }
       }
       const offerId =

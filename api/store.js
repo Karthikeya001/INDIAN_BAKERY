@@ -148,7 +148,7 @@ export default async function handler(req, res) {
                   badge: off.badge_text || 'Offer',
                   imageUrl: off.image_url || '',
                 });
-              } else if (off.kind === 'combo' && Number(off.price) >= 10) {
+              } else if (off.kind === 'combo' && Number(off.price) >= 1) {
                 activeOffers.combos.push({
                   id: off.id,
                   name: off.title,

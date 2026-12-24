@@ -902,3 +902,43 @@ test('Attack 12: Phone Offline pauses ordering safely, preserves pending UPI dra
     assert.match(src, /lastSyncAt/);
   }
 });
+
+test('₹1 Menu Item: chocolate - melody is priced accurately at ₹1 with exact ₹1 UPI QR', async () => {
+  const mock = installAdversarialTestDb();
+  try {
+    const custCookie = makeCookie({ sub: 'cust-1', name: 'Owner Tester', email: 'c@gmail.com' });
+    const res = makeMockRes();
+    await ordersMod.default(
+      {
+        method: 'POST',
+        headers: { cookie: custCookie, 'idempotency-key': 'idem-melody-1rs' },
+        body: {
+          orderMode: '5km Delivery',
+          deliveryAddress: 'Padmavathi Colony, Mahbubnagar',
+          gpsLat: 16.754,
+          gpsLng: 78.023,
+          customerName: 'Owner Tester',
+          customerPhone: '9876543210',
+          paymentMethod: 'UPI_UTR',
+          items: [
+            {
+              id: 'chocolate-melody',
+              qty: 1,
+              selectedSize: '1 Piece',
+              selectedVariant: 'Classic',
+            },
+          ],
+        },
+      },
+      res
+    );
+    assert.equal(res.statusCode, 201);
+    assert.equal(res.body.order.items[0].name, 'chocolate - melody');
+    assert.equal(res.body.order.subtotal, 1);
+    assert.equal(res.body.order.advance_due, 1);
+    assert.equal(res.body.paymentQr.amount, 1);
+    assert.match(res.body.paymentQr.upiUri, /am=1&/);
+  } finally {
+    mock.restore();
+  }
+});

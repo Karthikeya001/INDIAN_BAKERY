@@ -22,7 +22,7 @@ function normalizeSizes(rawSizes, fallbackPrice) {
     id: s.id || 'std',
     label: s.label,
     detail: s.detail || '',
-    price: Math.max(10, Math.round(Number(s.price ?? fallbackPrice))),
+    price: Math.max(1, Math.round(Number(s.price ?? fallbackPrice))),
   }));
 }
 
@@ -143,7 +143,7 @@ export async function getLiveMenuMap(sb) {
 
   for (const row of rows) {
     const isKnown = CANONICAL_CATALOG.has(row.id);
-    const rowPrice = Math.max(10, Math.round(Number(row.price)));
+    const rowPrice = Math.max(1, Math.round(Number(row.price)));
     const sizePrices =
       row.size_prices && typeof row.size_prices === 'object' ? row.size_prices : {};
 
@@ -156,14 +156,14 @@ export async function getLiveMenuMap(sb) {
 
     const nextSizes = base.sizes.map((sz, idx) => {
       const explicit = Number(sizePrices[sz.label]);
-      if (Number.isFinite(explicit) && explicit >= 10) {
+      if (Number.isFinite(explicit) && explicit >= 1) {
         return { ...sz, price: Math.round(explicit) };
       }
       // Primary size follows the row's base price; secondary sizes keep their fixed catalog prices!
       if (idx === 0) {
         return { ...sz, price: rowPrice };
       }
-      return { ...sz, price: Math.max(10, Math.round(Number(sz.price ?? rowPrice))) };
+      return { ...sz, price: Math.max(1, Math.round(Number(sz.price ?? rowPrice))) };
     });
 
     merged.set(row.id, {
@@ -202,7 +202,7 @@ export async function getLiveMenuMap(sb) {
         const endsOk = !off.ends_at || new Date(off.ends_at).getTime() >= nowMs;
         if (!startsOk || !endsOk) continue;
         const comboPrice = Number(off.price);
-        if (!Number.isInteger(comboPrice) || comboPrice < 10) continue;
+        if (!Number.isInteger(comboPrice) || comboPrice < 1) continue;
         merged.set(off.id, {
           id: off.id,
           name: off.title,
@@ -280,7 +280,7 @@ export function resolveServerCartItems(rawItems, liveMenuMap) {
       hasEggless = true;
     }
 
-    const unitPrice = Math.max(10, Math.round(Number(matchedSize.price)));
+    const unitPrice = Math.max(1, Math.round(Number(matchedSize.price)));
     const lineTotal = unitPrice * qty;
     subtotal += lineTotal;
 

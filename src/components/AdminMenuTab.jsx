@@ -182,8 +182,8 @@ export default function AdminMenuTab({ menuItems = [], isOwner = true, savingKey
       setPhotoError('Please enter a valid dish name.');
       return;
     }
-    if (!Number.isInteger(priceInt) || priceInt < 10 || priceInt > 25000) {
-      setPhotoError('Price must be between ₹10 and ₹25,000.');
+    if (!Number.isInteger(priceInt) || priceInt < 1 || priceInt > 25000) {
+      setPhotoError('Price must be between ₹1 and ₹25,000.');
       return;
     }
 
@@ -459,12 +459,12 @@ export default function AdminMenuTab({ menuItems = [], isOwner = true, savingKey
                             type="number"
                             defaultValue={item.price}
                             key={`${item.id}-${item.price}`}
-                            min={10}
+                            min={1}
                             max={25000}
                             aria-label={`Price for ${item.name}`}
                             onBlur={(e) => {
                               const next = Math.round(Number(e.target.value));
-                              if (Number.isInteger(next) && next >= 10 && next !== item.price) {
+                              if (Number.isInteger(next) && next >= 1 && next !== item.price) {
                                 onRunAction(
                                   { action: 'update_menu_item', itemId: item.id, price: next },
                                   `Updated ${item.name} to ₹${next}`,
@@ -740,7 +740,7 @@ export default function AdminMenuTab({ menuItems = [], isOwner = true, savingKey
                   <input
                     type="number"
                     required
-                    min={10}
+                    min={1}
                     max={25000}
                     value={editorState.form.price}
                     onChange={(e) =>
