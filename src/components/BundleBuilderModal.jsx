@@ -19,6 +19,7 @@ import {
 import { STORE_INFO } from '../data/bakeryData';
 import { computeClientZone, requestCustomerLocation } from '../utils/location';
 import { EASE_OUT, PRESS_TAP } from '../utils/motion';
+import { resolveStoreMeta } from '../utils/storeDisplay';
 import RollingNumber from './RollingNumber';
 import UpiQrCard from './UpiQrCard';
 import VegMark from './VegMark';
@@ -270,7 +271,8 @@ export default function BundleBuilderModal({
 
       if (onOrderCreated) onOrderCreated(data.order);
 
-      const waUrl = `https://wa.me/${STORE_INFO.whatsappNumber}?text=${encodeURIComponent(
+      const meta = resolveStoreMeta(storeSettings);
+      const waUrl = `https://wa.me/${meta.whatsappNumber}?text=${encodeURIComponent(
         buildOrderMessage(data.order.id, user)
       )}`;
       window.open(waUrl, '_blank', 'noopener,noreferrer');

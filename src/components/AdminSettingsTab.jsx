@@ -1,16 +1,23 @@
-import React from 'react';
+import React, { useMemo, useState } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
   AlertCircle,
+  AlertTriangle,
   CheckCircle2,
   Clock,
   ExternalLink,
   IndianRupee,
   MapPin,
+  MessageCircle,
   Navigation,
   Scale,
+  ShieldAlert,
+  Store,
   Truck,
+  X,
 } from 'lucide-react';
 import { requestCustomerLocation } from '../utils/location';
+import { EASE_OUT } from '../utils/motion';
 
 function RadiusVisualizerMap({ shopLat, shopLng, codRadiusKm, prepayRadiusKm, orders = [] }) {
   const maxR = Math.max(2, Number(prepayRadiusKm) || 15);
@@ -20,7 +27,6 @@ function RadiusVisualizerMap({ shopLat, shopLng, codRadiusKm, prepayRadiusKm, or
   const maxPx = 90;
   const codPx = Math.round(maxPx * codRatio);
 
-  // Project recent order GPS points cleanly relative to shop coordinates
   const latDegPerKm = 1 / 111;
   const cosLat = Math.cos(((Number(shopLat) || 16.75) * Math.PI) / 180) || 0.95;
   const lngDegPerKm = 1 / (111 * cosLat);
@@ -67,11 +73,8 @@ function RadiusVisualizerMap({ shopLat, shopLng, codRadiusKm, prepayRadiusKm, or
         role="img"
         aria-label={`Radius map showing ${codRadiusKm} km COD circle inside ${prepayRadiusKm} km Prepay circle`}
       >
-        {/* Subtle Grid */}
         <line x1="160" y1="12" x2="160" y2="208" stroke="rgba(255,255,255,0.06)" />
         <line x1="20" y1="110" x2="300" y2="110" stroke="rgba(255,255,255,0.06)" />
-
-        {/* Prepay Outer Zone */}
         <circle
           cx={cx}
           cy={cy}
@@ -81,8 +84,6 @@ function RadiusVisualizerMap({ shopLat, shopLng, codRadiusKm, prepayRadiusKm, or
           strokeWidth="1.5"
           strokeDasharray="4 3"
         />
-
-        {/* COD Inner Zone */}
         <circle
           cx={cx}
           cy={cy}
@@ -91,8 +92,6 @@ function RadiusVisualizerMap({ shopLat, shopLng, codRadiusKm, prepayRadiusKm, or
           stroke="#22C55E"
           strokeWidth="2"
         />
-
-        {/* Recent Order GPS Pins */}
         {dots.map((d) => (
           <circle
             key={d.id}
@@ -102,11 +101,9 @@ function RadiusVisualizerMap({ shopLat, shopLng, codRadiusKm, prepayRadiusKm, or
             fill={d.zone === 'out_of_area' ? '#EF4444' : d.zone === 'local_cod' ? '#4ADE80' : '#F2B400'}
           />
         ))}
-
-        {/* Shop Center Pin */}
         <circle cx={cx} cy={cy} r="6" fill="#F2B400" stroke="#17120F" strokeWidth="2" />
         <text x={cx} y={cy - 10} textAnchor="middle" fill="#FFFFFF" fontSize="8" fontWeight="700">
-          INDIAN BAKERY (Q23C+9VV)
+          SHOP PIN
         </text>
         <text x={cx} y={cy + codPx + 11} textAnchor="middle" fill="#4ADE80" fontSize="8" fontWeight="700">
           COD ≤ {codRadiusKm} km
@@ -130,23 +127,38 @@ function RadiusVisualizerMap({ shopLat, shopLng, codRadiusKm, prepayRadiusKm, or
   );
 }
 
+function normalizeWaDisplayDigits(raw) {
+  const digits = String(raw || '').replace(/\D/g, '');
+  if (digits.length === 10) return `91${digits}`;
+  if (digits.length === 12 && digits.startsWith('91')) return digits;
+  return '';
+}
+
 export default function AdminSettingsTab({
   settingsForm,
   setSettingsForm,
+  savedSettings = {},
   orders = [],
   savingKey,
   onRunAction,
   onError,
 }) {
-  if (!settingsForm) return null;
+  const prefersReduced = useReducedMotion();
+  const [confirmStep, setConfirmStep] = useState(0); // 0 = closed, 1 = first check, 2 = final check
+  const [noChangesHint, setNoChangesHint] = useState(false);
 
-  const codNum = Number(settingsForm.codRadiusKm);
-  const prepayNum = Number(settingsForm.prepayRadiusKm);
-  const upiVal = settingsForm.upiId.trim();
-  const fssaiClean = settingsForm.fssaiNumber.replace(/\s+/g, '');
+  const codNum = Number(settingsForm?.codRadiusKm);
+  const prepayNum = Number(settingsForm?.prepayRadiusKm);
+  const upiVal = (settingsForm?.upiId || '').trim();
+  const fssaiClean = (settingsForm?.fssaiNumber || '').replace(/\s+/g, '');
+  const cleanWa = normalizeWaDisplayDigits(settingsForm?.whatsappNumber);
+  const phoneDigits = String(settingsForm?.phoneDisplay || '').replace(/\D/g, '');
 
   const upiValid = !upiVal || /^[a-zA-Z0-9._-]{2,}@[a-zA-Z0-9]{2,}$/.test(upiVal);
   const fssaiValid = !fssaiClean || /^\d{14}$/.test(fssaiClean);
+  const waValid = Boolean(cleanWa && /^91[6-9]\d{9}$/.test(cleanWa));
+  const phoneValid = phoneDigits.length >= 10 && phoneDigits.length <= 13;
+  const nameValid = String(settingsForm?.shopName || '').trim().length >= 2;
   const radiusValid =
     Number.isFinite(codNum) &&
     Number.isFinite(prepayNum) &&
@@ -154,14 +166,142 @@ export default function AdminSettingsTab({
     prepayNum >= 1 &&
     codNum <= prepayNum;
 
-  const canSubmit = upiValid && fssaiValid && radiusValid && savingKey !== 'settings';
+  const canSubmit =
+    Boolean(settingsForm) &&
+    upiValid &&
+    fssaiValid &&
+    waValid &&
+    phoneValid &&
+    nameValid &&
+    radiusValid &&
+    savingKey !== 'settings';
 
-  const handleSave = (e) => {
+  // Build exact Before -> After diff list so owner confirms twice before pushing live
+  const changedFields = useMemo(() => {
+    if (!settingsForm) return [];
+    const checks = [
+      {
+        label: 'WhatsApp Order Number',
+        from: savedSettings.whatsapp_number || '919666669169',
+        to: cleanWa || settingsForm.whatsappNumber,
+      },
+      {
+        label: 'Call Phone Number',
+        from: savedSettings.phone_display || '096666 69169',
+        to: (settingsForm.phoneDisplay || '').trim(),
+      },
+      {
+        label: 'Verified Shop UPI ID',
+        from: savedSettings.upi_id || '(Not set)',
+        to: upiVal || '(Not set)',
+      },
+      {
+        label: 'UPI Merchant Name',
+        from: savedSettings.upi_name || 'INDIAN BAKERY',
+        to: (settingsForm.upiName || '').trim(),
+      },
+      {
+        label: 'FSSAI License',
+        from: savedSettings.fssai_number || '(Not set)',
+        to: fssaiClean || '(Not set)',
+      },
+      {
+        label: 'Bakery Display Name',
+        from: savedSettings.shop_name || 'INDIAN BAKERY',
+        to: (settingsForm.shopName || '').trim(),
+      },
+      {
+        label: 'Tagline',
+        from: savedSettings.shop_tagline || '',
+        to: (settingsForm.shopTagline || '').trim(),
+      },
+      {
+        label: 'Hero Headline',
+        from: savedSettings.hero_headline || '',
+        to: (settingsForm.heroHeadline || '').trim(),
+      },
+      {
+        label: 'Full Shop Address',
+        from: savedSettings.shop_address || '',
+        to: (settingsForm.shopAddress || '').trim(),
+      },
+      {
+        label: 'Short Visit Line',
+        from: savedSettings.short_address || '',
+        to: (settingsForm.shortAddress || '').trim(),
+      },
+      {
+        label: 'Counter Open Mode',
+        from: savedSettings.manual_open_override || 'auto',
+        to: settingsForm.manualOpenOverride,
+      },
+      {
+        label: 'Home Delivery Switch',
+        from: Boolean(savedSettings.delivery_enabled) ? 'ON' : 'PAUSED',
+        to: settingsForm.deliveryEnabled ? 'ON' : 'PAUSED',
+      },
+      {
+        label: 'COD Radius (km)',
+        from: String(savedSettings.cod_radius_km ?? 5),
+        to: String(codNum),
+      },
+      {
+        label: 'Max Prepay Radius (km)',
+        from: String(savedSettings.prepay_radius_km ?? 15),
+        to: String(prepayNum),
+      },
+      {
+        label: 'Shop GPS Pin',
+        from: `${savedSettings.shop_lat ?? 16.753488}, ${savedSettings.shop_lng ?? 78.022172}`,
+        to: `${Number(settingsForm.shopLat)}, ${Number(settingsForm.shopLng)}`,
+      },
+      {
+        label: 'Custom Cake Advance %',
+        from: String(savedSettings.custom_cake_advance_pct ?? 50),
+        to: String(Number(settingsForm.customCakeAdvancePct)),
+      },
+      {
+        label: 'Counter Hours Text',
+        from: savedSettings.hours_counter || '',
+        to: (settingsForm.hoursCounter || '').trim(),
+      },
+      {
+        label: 'Delivery Hours Text',
+        from: savedSettings.hours_delivery || '',
+        to: (settingsForm.hoursDelivery || '').trim(),
+      },
+    ];
+    return checks.filter((c) => String(c.from).trim() !== String(c.to).trim());
+  }, [settingsForm, savedSettings, cleanWa, upiVal, fssaiClean, codNum, prepayNum]);
+
+  if (!settingsForm) return null;
+
+  const requestSaveWithDoubleConfirm = (e) => {
     e.preventDefault();
     if (!canSubmit) return;
-    onRunAction(
+    if (changedFields.length === 0) {
+      setNoChangesHint(true);
+      setTimeout(() => setNoChangesHint(false), 2600);
+      return;
+    }
+    setNoChangesHint(false);
+    setConfirmStep(1);
+  };
+
+  const executeConfirmedSave = async () => {
+    setConfirmStep(0);
+    await onRunAction(
       {
         action: 'update_settings',
+        shopName: settingsForm.shopName.trim(),
+        shopTagline: settingsForm.shopTagline.trim(),
+        heroHeadline: settingsForm.heroHeadline.trim(),
+        shopAddress: settingsForm.shopAddress.trim(),
+        shortAddress: settingsForm.shortAddress.trim(),
+        hoursCounter: settingsForm.hoursCounter.trim(),
+        hoursDelivery: settingsForm.hoursDelivery.trim(),
+        whatsappNumber: cleanWa,
+        phoneDisplay: settingsForm.phoneDisplay.trim(),
         manualOpenOverride: settingsForm.manualOpenOverride,
         deliveryEnabled: settingsForm.deliveryEnabled,
         codRadiusKm: codNum,
@@ -173,237 +313,496 @@ export default function AdminSettingsTab({
         fssaiNumber: fssaiClean,
         customCakeAdvancePct: Number(settingsForm.customCakeAdvancePct),
       },
-      'All store settings saved live!',
+      'All shop settings confirmed & pushed live!',
       null,
       'settings'
     );
   };
 
   return (
-    <form onSubmit={handleSave} className="space-y-4">
-      {/* 1. Hours */}
-      <section className="rounded-[24px] bg-white p-4 soft-card-shadow sm:p-5">
-        <div className="flex items-center gap-2">
-          <Clock className="h-4 w-4 text-[#A05D29]" />
-          <h3 className="font-display text-lg uppercase text-[#17120F]">1. Operating Hours</h3>
-        </div>
-        <div className="mt-3 grid gap-3 sm:grid-cols-2">
-          <div>
-            <label className="mb-1 block text-xs font-extrabold">Counter Open Override</label>
-            <select
-              value={settingsForm.manualOpenOverride}
-              onChange={(e) =>
-                setSettingsForm((s) => ({ ...s, manualOpenOverride: e.target.value }))
-              }
-              className="min-h-[44px] w-full rounded-[14px] bg-[#F6F2EB] px-3 text-xs font-bold"
-            >
-              <option value="auto">Automatic (10:00 AM – 12:00 AM IST)</option>
-              <option value="open">Force Open Now</option>
-              <option value="closed">Force Closed (Holiday / Counter Paused)</option>
-            </select>
-          </div>
-          <div className="flex items-center rounded-[14px] bg-[#F6F2EB] px-3.5 py-2.5 text-xs text-[#665B54]">
-            <span>Standard web 5 km delivery runs 8:00 AM – 9:00 PM IST when open.</span>
-          </div>
-        </div>
-      </section>
-
-      {/* 2. Delivery & Geofence Map */}
-      <section className="space-y-4 rounded-[24px] bg-white p-4 soft-card-shadow sm:p-5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+    <>
+      <form onSubmit={requestSaveWithDoubleConfirm} className="space-y-4">
+        {/* 1. Storefront Identity, WhatsApp & Call Numbers */}
+        <section className="rounded-[24px] bg-white p-4 soft-card-shadow sm:p-5">
           <div className="flex items-center gap-2">
-            <Truck className="h-4 w-4 text-[#A05D29]" />
+            <Store className="h-4 w-4 text-[#A05D29]" />
             <h3 className="font-display text-lg uppercase text-[#17120F]">
-              2. Delivery &amp; GPS Radius
+              1. Shop Identity, WhatsApp &amp; Phone
             </h3>
           </div>
+          <p className="mt-1 text-xs text-[#665B54]">
+            Changes here update every WhatsApp order button, Call button, header &amp; footer on customers&apos; phones.
+          </p>
+
+          <div className="mt-3 grid gap-3 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 flex items-center gap-1.5 text-xs font-extrabold">
+                <MessageCircle className="h-3.5 w-3.5 text-emerald-700" />
+                <span>WhatsApp Order Number *</span>
+              </label>
+              <input
+                type="tel"
+                value={settingsForm.whatsappNumber}
+                onChange={(e) =>
+                  setSettingsForm((s) => ({ ...s, whatsappNumber: e.target.value }))
+                }
+                placeholder="919666669169 or 10-digit mobile"
+                className={`min-h-[44px] w-full rounded-[14px] bg-[#F6F2EB] px-3.5 text-sm font-extrabold ${
+                  !waValid ? 'ring-2 ring-red-500' : ''
+                }`}
+              />
+              {!waValid && (
+                <p className="mt-1 text-[11px] font-bold text-red-700">
+                  Enter a valid 10-digit Indian mobile number (with or without 91).
+                </p>
+              )}
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-extrabold">Call Phone Display *</label>
+              <input
+                type="tel"
+                value={settingsForm.phoneDisplay}
+                onChange={(e) =>
+                  setSettingsForm((s) => ({ ...s, phoneDisplay: e.target.value }))
+                }
+                placeholder="e.g. 096666 69169"
+                className={`min-h-[44px] w-full rounded-[14px] bg-[#F6F2EB] px-3.5 text-sm font-extrabold ${
+                  !phoneValid ? 'ring-2 ring-red-500' : ''
+                }`}
+              />
+              {!phoneValid && (
+                <p className="mt-1 text-[11px] font-bold text-red-700">
+                  Must contain at least 10 digits.
+                </p>
+              )}
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-extrabold">Bakery Display Name *</label>
+              <input
+                type="text"
+                maxLength={60}
+                value={settingsForm.shopName}
+                onChange={(e) => setSettingsForm((s) => ({ ...s, shopName: e.target.value }))}
+                className="min-h-[44px] w-full rounded-[14px] bg-[#F6F2EB] px-3.5 text-sm font-bold"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-extrabold">Short Visit Address</label>
+              <input
+                type="text"
+                maxLength={100}
+                value={settingsForm.shortAddress}
+                onChange={(e) => setSettingsForm((s) => ({ ...s, shortAddress: e.target.value }))}
+                className="min-h-[44px] w-full rounded-[14px] bg-[#F6F2EB] px-3.5 text-xs font-bold"
+              />
+            </div>
+
+            <div className="sm:col-span-2">
+              <label className="mb-1 block text-xs font-extrabold">Shop Tagline</label>
+              <input
+                type="text"
+                maxLength={100}
+                value={settingsForm.shopTagline}
+                onChange={(e) => setSettingsForm((s) => ({ ...s, shopTagline: e.target.value }))}
+                className="min-h-[44px] w-full rounded-[14px] bg-[#F6F2EB] px-3.5 text-xs font-bold"
+              />
+            </div>
+
+            <div className="sm:col-span-2">
+              <label className="mb-1 block text-xs font-extrabold">Storefront Welcome Headline</label>
+              <textarea
+                rows={2}
+                maxLength={260}
+                value={settingsForm.heroHeadline}
+                onChange={(e) => setSettingsForm((s) => ({ ...s, heroHeadline: e.target.value }))}
+                className="w-full rounded-[14px] bg-[#F6F2EB] p-3 text-xs font-semibold"
+              />
+            </div>
+
+            <div className="sm:col-span-2">
+              <label className="mb-1 block text-xs font-extrabold">Full Shop Address (Footer &amp; Tracker)</label>
+              <input
+                type="text"
+                maxLength={220}
+                value={settingsForm.shopAddress}
+                onChange={(e) => setSettingsForm((s) => ({ ...s, shopAddress: e.target.value }))}
+                className="min-h-[44px] w-full rounded-[14px] bg-[#F6F2EB] px-3.5 text-xs font-semibold"
+              />
+            </div>
+          </div>
+        </section>
+
+        {/* 2. Operating Hours */}
+        <section className="rounded-[24px] bg-white p-4 soft-card-shadow sm:p-5">
+          <div className="flex items-center gap-2">
+            <Clock className="h-4 w-4 text-[#A05D29]" />
+            <h3 className="font-display text-lg uppercase text-[#17120F]">2. Operating Hours</h3>
+          </div>
+          <div className="mt-3 grid gap-3 sm:grid-cols-3">
+            <div>
+              <label className="mb-1 block text-xs font-extrabold">Counter Open Override</label>
+              <select
+                value={settingsForm.manualOpenOverride}
+                onChange={(e) =>
+                  setSettingsForm((s) => ({ ...s, manualOpenOverride: e.target.value }))
+                }
+                className="min-h-[44px] w-full rounded-[14px] bg-[#F6F2EB] px-3 text-xs font-bold"
+              >
+                <option value="auto">Automatic (10:00 AM – 12:00 AM IST)</option>
+                <option value="open">Force Open Now</option>
+                <option value="closed">Force Closed (Holiday / Counter Paused)</option>
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-extrabold">Counter Hours Label</label>
+              <input
+                type="text"
+                maxLength={80}
+                value={settingsForm.hoursCounter}
+                onChange={(e) => setSettingsForm((s) => ({ ...s, hoursCounter: e.target.value }))}
+                className="min-h-[44px] w-full rounded-[14px] bg-[#F6F2EB] px-3 text-xs font-bold"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-extrabold">Delivery Hours Label</label>
+              <input
+                type="text"
+                maxLength={80}
+                value={settingsForm.hoursDelivery}
+                onChange={(e) => setSettingsForm((s) => ({ ...s, hoursDelivery: e.target.value }))}
+                className="min-h-[44px] w-full rounded-[14px] bg-[#F6F2EB] px-3 text-xs font-bold"
+              />
+            </div>
+          </div>
+        </section>
+
+        {/* 3. Delivery & Geofence Map */}
+        <section className="space-y-4 rounded-[24px] bg-white p-4 soft-card-shadow sm:p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Truck className="h-4 w-4 text-[#A05D29]" />
+              <h3 className="font-display text-lg uppercase text-[#17120F]">
+                3. Delivery &amp; GPS Radius
+              </h3>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                setSettingsForm((s) => ({ ...s, deliveryEnabled: !s.deliveryEnabled }))
+              }
+              className={`min-h-[38px] rounded-full px-4 text-xs font-extrabold text-white ${
+                settingsForm.deliveryEnabled ? 'bg-emerald-600' : 'bg-red-600'
+              }`}
+            >
+              {settingsForm.deliveryEnabled ? 'Delivery ON' : 'Delivery Paused'}
+            </button>
+          </div>
+
+          <RadiusVisualizerMap
+            shopLat={Number(settingsForm.shopLat)}
+            shopLng={Number(settingsForm.shopLng)}
+            codRadiusKm={codNum}
+            prepayRadiusKm={prepayNum}
+            orders={orders}
+          />
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-xs font-extrabold">COD Allowed Radius (km)</label>
+              <input
+                type="number"
+                step="0.5"
+                min="0.5"
+                max="25"
+                value={settingsForm.codRadiusKm}
+                onChange={(e) => setSettingsForm((s) => ({ ...s, codRadiusKm: e.target.value }))}
+                className="min-h-[44px] w-full rounded-[14px] bg-[#F6F2EB] px-3.5 text-sm font-extrabold"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-extrabold">Max Prepay Radius (km)</label>
+              <input
+                type="number"
+                step="0.5"
+                min="1"
+                max="50"
+                value={settingsForm.prepayRadiusKm}
+                onChange={(e) =>
+                  setSettingsForm((s) => ({ ...s, prepayRadiusKm: e.target.value }))
+                }
+                className="min-h-[44px] w-full rounded-[14px] bg-[#F6F2EB] px-3.5 text-sm font-extrabold"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-extrabold">Shop Latitude</label>
+              <input
+                type="number"
+                step="0.000001"
+                value={settingsForm.shopLat}
+                onChange={(e) => setSettingsForm((s) => ({ ...s, shopLat: e.target.value }))}
+                className="min-h-[44px] w-full rounded-[14px] bg-[#F6F2EB] px-3.5 text-xs font-bold"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-extrabold">Shop Longitude</label>
+              <input
+                type="number"
+                step="0.000001"
+                value={settingsForm.shopLng}
+                onChange={(e) => setSettingsForm((s) => ({ ...s, shopLng: e.target.value }))}
+                className="min-h-[44px] w-full rounded-[14px] bg-[#F6F2EB] px-3.5 text-xs font-bold"
+              />
+            </div>
+          </div>
+
+          {!radiusValid && (
+            <p className="inline-flex items-center gap-1.5 text-xs font-bold text-red-700">
+              <AlertCircle className="h-4 w-4" />
+              COD radius must be less than or equal to Max Prepay radius.
+            </p>
+          )}
+
           <button
             type="button"
-            onClick={() =>
-              setSettingsForm((s) => ({ ...s, deliveryEnabled: !s.deliveryEnabled }))
-            }
-            className={`min-h-[38px] rounded-full px-4 text-xs font-extrabold text-white ${
-              settingsForm.deliveryEnabled ? 'bg-emerald-600' : 'bg-red-600'
-            }`}
+            onClick={async () => {
+              try {
+                const pos = await requestCustomerLocation();
+                setSettingsForm((s) => ({
+                  ...s,
+                  shopLat: String(pos.lat),
+                  shopLng: String(pos.lng),
+                }));
+              } catch (err) {
+                if (onError) onError(err.message);
+              }
+            }}
+            className="inline-flex min-h-[42px] items-center gap-1.5 rounded-full bg-[#F6F2EB] px-4 text-xs font-extrabold text-[#17120F] hover:bg-[#EBE4D8]"
           >
-            {settingsForm.deliveryEnabled ? 'Delivery ON' : 'Delivery Paused'}
+            <Navigation className="h-3.5 w-3.5 text-[#A05D29]" />
+            <span>Use My Current GPS as Shop Pin</span>
           </button>
-        </div>
+        </section>
 
-        <RadiusVisualizerMap
-          shopLat={Number(settingsForm.shopLat)}
-          shopLng={Number(settingsForm.shopLng)}
-          codRadiusKm={codNum}
-          prepayRadiusKm={prepayNum}
-          orders={orders}
-        />
+        {/* 4. Payments */}
+        <section className="rounded-[24px] bg-white p-4 soft-card-shadow sm:p-5">
+          <div className="flex items-center gap-2">
+            <IndianRupee className="h-4 w-4 text-emerald-700" />
+            <h3 className="font-display text-lg uppercase text-[#17120F]">4. UPI &amp; Payments</h3>
+          </div>
+          <div className="mt-3 grid gap-3 sm:grid-cols-3">
+            <div className="sm:col-span-2">
+              <label className="mb-1 block text-xs font-extrabold">Verified Shop UPI ID</label>
+              <input
+                type="text"
+                value={settingsForm.upiId}
+                onChange={(e) => setSettingsForm((s) => ({ ...s, upiId: e.target.value }))}
+                placeholder="e.g. 9666669169@ybl"
+                className={`min-h-[44px] w-full rounded-[14px] bg-[#F6F2EB] px-3.5 text-sm font-bold ${
+                  !upiValid ? 'ring-2 ring-red-500' : ''
+                }`}
+              />
+              {!upiValid && (
+                <p className="mt-1 text-[11px] font-bold text-red-700">
+                  Enter a valid UPI ID (e.g. name@ybl or 9666669169@okicici).
+                </p>
+              )}
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-extrabold">Cake Advance (%)</label>
+              <input
+                type="number"
+                min={10}
+                max={100}
+                value={settingsForm.customCakeAdvancePct}
+                onChange={(e) =>
+                  setSettingsForm((s) => ({ ...s, customCakeAdvancePct: e.target.value }))
+                }
+                className="min-h-[44px] w-full rounded-[14px] bg-[#F6F2EB] px-3.5 text-sm font-extrabold"
+              />
+            </div>
+            <div className="sm:col-span-3">
+              <label className="mb-1 block text-xs font-extrabold">UPI Merchant Display Name</label>
+              <input
+                type="text"
+                maxLength={60}
+                value={settingsForm.upiName}
+                onChange={(e) => setSettingsForm((s) => ({ ...s, upiName: e.target.value }))}
+                className="min-h-[44px] w-full rounded-[14px] bg-[#F6F2EB] px-3.5 text-xs font-bold"
+              />
+            </div>
+          </div>
+        </section>
 
-        <div className="grid gap-3 sm:grid-cols-2">
-          <div>
-            <label className="mb-1 block text-xs font-extrabold">COD Allowed Radius (km)</label>
-            <input
-              type="number"
-              step="0.5"
-              min="0.5"
-              max="25"
-              value={settingsForm.codRadiusKm}
-              onChange={(e) => setSettingsForm((s) => ({ ...s, codRadiusKm: e.target.value }))}
-              className="min-h-[44px] w-full rounded-[14px] bg-[#F6F2EB] px-3.5 text-sm font-extrabold"
-            />
+        {/* 5. Legal */}
+        <section className="rounded-[24px] bg-white p-4 soft-card-shadow sm:p-5">
+          <div className="flex items-center gap-2">
+            <Scale className="h-4 w-4 text-[#A05D29]" />
+            <h3 className="font-display text-lg uppercase text-[#17120F]">
+              5. Legal &amp; FSSAI License
+            </h3>
           </div>
-          <div>
-            <label className="mb-1 block text-xs font-extrabold">Max Prepay Radius (km)</label>
+          <div className="mt-3">
+            <label className="mb-1 block text-xs font-extrabold">14-Digit FSSAI Registration</label>
             <input
-              type="number"
-              step="0.5"
-              min="1"
-              max="50"
-              value={settingsForm.prepayRadiusKm}
-              onChange={(e) => setSettingsForm((s) => ({ ...s, prepayRadiusKm: e.target.value }))}
-              className="min-h-[44px] w-full rounded-[14px] bg-[#F6F2EB] px-3.5 text-sm font-extrabold"
+              type="text"
+              inputMode="numeric"
+              value={settingsForm.fssaiNumber}
+              onChange={(e) => setSettingsForm((s) => ({ ...s, fssaiNumber: e.target.value }))}
+              placeholder="e.g. 13624011000123"
+              className={`min-h-[44px] w-full max-w-md rounded-[14px] bg-[#F6F2EB] px-3.5 text-sm font-bold ${
+                !fssaiValid ? 'ring-2 ring-red-500' : ''
+              }`}
             />
+            {!fssaiValid ? (
+              <p className="mt-1 text-[11px] font-bold text-red-700">
+                FSSAI license must contain exactly 14 digits.
+              </p>
+            ) : fssaiClean ? (
+              <p className="mt-1 inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700">
+                <CheckCircle2 className="h-3.5 w-3.5" /> Valid 14-digit FSSAI ready for customer footer.
+              </p>
+            ) : null}
           </div>
-          <div>
-            <label className="mb-1 block text-xs font-extrabold">Shop Latitude</label>
-            <input
-              type="number"
-              step="0.000001"
-              value={settingsForm.shopLat}
-              onChange={(e) => setSettingsForm((s) => ({ ...s, shopLat: e.target.value }))}
-              className="min-h-[44px] w-full rounded-[14px] bg-[#F6F2EB] px-3.5 text-xs font-bold"
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-extrabold">Shop Longitude</label>
-            <input
-              type="number"
-              step="0.000001"
-              value={settingsForm.shopLng}
-              onChange={(e) => setSettingsForm((s) => ({ ...s, shopLng: e.target.value }))}
-              className="min-h-[44px] w-full rounded-[14px] bg-[#F6F2EB] px-3.5 text-xs font-bold"
-            />
-          </div>
-        </div>
+        </section>
 
-        {!radiusValid && (
-          <p className="inline-flex items-center gap-1.5 text-xs font-bold text-red-700">
-            <AlertCircle className="h-4 w-4" />
-            COD radius must be less than or equal to Max Prepay radius.
+        {noChangesHint && (
+          <p className="rounded-[14px] bg-amber-100 px-4 py-2.5 text-xs font-bold text-amber-900">
+            No settings were changed yet. Edit any field above, then save.
           </p>
         )}
 
-        <button
-          type="button"
-          onClick={async () => {
-            try {
-              const pos = await requestCustomerLocation();
-              setSettingsForm((s) => ({
-                ...s,
-                shopLat: String(pos.lat),
-                shopLng: String(pos.lng),
-              }));
-            } catch (err) {
-              if (onError) onError(err.message);
-            }
-          }}
-          className="inline-flex min-h-[42px] items-center gap-1.5 rounded-full bg-[#F6F2EB] px-4 text-xs font-extrabold text-[#17120F] hover:bg-[#EBE4D8]"
-        >
-          <Navigation className="h-3.5 w-3.5 text-[#A05D29]" />
-          <span>Use My Current GPS as Shop Pin</span>
-        </button>
-      </section>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <span className="text-xs font-semibold text-[#665B54]">
+            {changedFields.length > 0
+              ? `${changedFields.length} setting(s) edited — you will be asked to confirm twice.`
+              : 'All settings match live customer view.'}
+          </span>
+          <button
+            type="submit"
+            disabled={!canSubmit}
+            className="min-h-[48px] w-full rounded-full bg-[#17120F] px-8 text-sm font-extrabold text-[#F2B400] shadow-lg transition hover:brightness-110 disabled:opacity-45 sm:w-auto"
+          >
+            {savingKey === 'settings' ? 'Saving to Counter...' : 'Review & Save Changes'}
+          </button>
+        </div>
+      </form>
 
-      {/* 3. Payments */}
-      <section className="rounded-[24px] bg-white p-4 soft-card-shadow sm:p-5">
-        <div className="flex items-center gap-2">
-          <IndianRupee className="h-4 w-4 text-emerald-700" />
-          <h3 className="font-display text-lg uppercase text-[#17120F]">3. UPI &amp; Payments</h3>
-        </div>
-        <div className="mt-3 grid gap-3 sm:grid-cols-3">
-          <div className="sm:col-span-2">
-            <label className="mb-1 block text-xs font-extrabold">Verified Shop UPI ID</label>
-            <input
-              type="text"
-              value={settingsForm.upiId}
-              onChange={(e) => setSettingsForm((s) => ({ ...s, upiId: e.target.value }))}
-              placeholder="e.g. 9666669169@ybl"
-              className={`min-h-[44px] w-full rounded-[14px] bg-[#F6F2EB] px-3.5 text-sm font-bold ${
-                !upiValid ? 'ring-2 ring-red-500' : ''
-              }`}
-            />
-            {!upiValid && (
-              <p className="mt-1 text-[11px] font-bold text-red-700">
-                Enter a valid UPI ID (e.g. name@ybl or 9666669169@okicici).
-              </p>
-            )}
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-extrabold">Cake Advance (%)</label>
-            <input
-              type="number"
-              min={10}
-              max={100}
-              value={settingsForm.customCakeAdvancePct}
-              onChange={(e) =>
-                setSettingsForm((s) => ({ ...s, customCakeAdvancePct: e.target.value }))
-              }
-              className="min-h-[44px] w-full rounded-[14px] bg-[#F6F2EB] px-3.5 text-sm font-extrabold"
-            />
-          </div>
-          <div className="sm:col-span-3">
-            <label className="mb-1 block text-xs font-extrabold">UPI Merchant Display Name</label>
-            <input
-              type="text"
-              maxLength={60}
-              value={settingsForm.upiName}
-              onChange={(e) => setSettingsForm((s) => ({ ...s, upiName: e.target.value }))}
-              className="min-h-[44px] w-full rounded-[14px] bg-[#F6F2EB] px-3.5 text-xs font-bold"
-            />
-          </div>
-        </div>
-      </section>
+      {/* Two-Step Double Confirmation Modal */}
+      <AnimatePresence>
+        {confirmStep > 0 && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setConfirmStep(0)}
+            className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 p-0 backdrop-blur-sm sm:items-center sm:p-4"
+          >
+            <motion.div
+              initial={prefersReduced ? { opacity: 0 } : { y: 24, opacity: 0 }}
+              animate={{ y: 0, opacity: 1 }}
+              exit={prefersReduced ? { opacity: 0 } : { y: 20, opacity: 0 }}
+              transition={{ duration: 0.2, ease: EASE_OUT }}
+              onClick={(e) => e.stopPropagation()}
+              className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-t-[28px] bg-white p-5 text-[#17120F] shadow-2xl sm:rounded-[28px]"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#F2B400] text-[#17120F]">
+                    {confirmStep === 1 ? (
+                      <AlertTriangle className="h-5 w-5" />
+                    ) : (
+                      <ShieldAlert className="h-5 w-5 text-red-700" />
+                    )}
+                  </span>
+                  <div>
+                    <p className="text-[11px] font-extrabold text-[#A05D29] uppercase">
+                      Confirmation {confirmStep} of 2
+                    </p>
+                    <h3 className="font-display text-xl uppercase">
+                      {confirmStep === 1
+                        ? 'Are you sure you want to change these?'
+                        : 'Final Check: Push Live to Customers?'}
+                    </h3>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setConfirmStep(0)}
+                  aria-label="Cancel confirmation"
+                  className="flex h-9 w-9 items-center justify-center rounded-full bg-[#F6F2EB]"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
 
-      {/* 4. Legal */}
-      <section className="rounded-[24px] bg-white p-4 soft-card-shadow sm:p-5">
-        <div className="flex items-center gap-2">
-          <Scale className="h-4 w-4 text-[#A05D29]" />
-          <h3 className="font-display text-lg uppercase text-[#17120F]">
-            4. Legal &amp; FSSAI License
-          </h3>
-        </div>
-        <div className="mt-3">
-          <label className="mb-1 block text-xs font-extrabold">14-Digit FSSAI Registration</label>
-          <input
-            type="text"
-            inputMode="numeric"
-            value={settingsForm.fssaiNumber}
-            onChange={(e) => setSettingsForm((s) => ({ ...s, fssaiNumber: e.target.value }))}
-            placeholder="e.g. 13624011000123"
-            className={`min-h-[44px] w-full max-w-md rounded-[14px] bg-[#F6F2EB] px-3.5 text-sm font-bold ${
-              !fssaiValid ? 'ring-2 ring-red-500' : ''
-            }`}
-          />
-          {!fssaiValid ? (
-            <p className="mt-1 text-[11px] font-bold text-red-700">
-              FSSAI license must contain exactly 14 digits.
-            </p>
-          ) : fssaiClean ? (
-            <p className="mt-1 inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700">
-              <CheckCircle2 className="h-3.5 w-3.5" /> Valid 14-digit FSSAI ready for customer footer.
-            </p>
-          ) : null}
-        </div>
-      </section>
-
-      <div className="flex justify-end">
-        <button
-          type="submit"
-          disabled={!canSubmit}
-          className="min-h-[48px] w-full rounded-full bg-[#17120F] px-8 text-sm font-extrabold text-[#F2B400] shadow-lg transition hover:brightness-110 disabled:opacity-45 sm:w-auto"
-        >
-          {savingKey === 'settings' ? 'Saving to Counter...' : 'Save All Shop Settings'}
-        </button>
-      </div>
-    </form>
+              {confirmStep === 1 ? (
+                <>
+                  <p className="mt-3 text-xs text-[#665B54]">
+                    Please verify the exact Before → After changes before confirming:
+                  </p>
+                  <div className="mt-3 max-h-56 space-y-2 overflow-y-auto rounded-[16px] bg-[#F6F2EB] p-3 text-xs">
+                    {changedFields.map((ch) => (
+                      <div key={ch.label} className="rounded-lg bg-white p-2.5 shadow-sm">
+                        <p className="font-extrabold text-[#17120F]">{ch.label}</p>
+                        <p className="mt-0.5 text-[11px] text-[#665B54] line-through">
+                          Old: {ch.from || '(empty)'}
+                        </p>
+                        <p className="text-[11px] font-extrabold text-emerald-700">
+                          New: {ch.to || '(empty)'}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="mt-4 flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setConfirmStep(0)}
+                      className="min-h-[44px] flex-1 rounded-full bg-[#F6F2EB] text-xs font-bold"
+                    >
+                      Go Back
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmStep(2)}
+                      className="min-h-[44px] flex-1 rounded-full bg-[#17120F] text-xs font-extrabold text-[#F2B400]"
+                    >
+                      Yes, Continue (1/2)
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="mt-3 rounded-[16px] border border-red-200 bg-red-50 p-3.5 text-xs text-red-900">
+                    <p className="font-extrabold">Final confirmation required:</p>
+                    <p className="mt-1 leading-relaxed">
+                      As soon as you tap confirm below, customers on all phones will immediately use the updated WhatsApp, phone, UPI ID, and shop details.
+                    </p>
+                  </div>
+                  <div className="mt-4 flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setConfirmStep(1)}
+                      className="min-h-[44px] flex-1 rounded-full bg-[#F6F2EB] text-xs font-bold"
+                    >
+                      Wait, Review Again
+                    </button>
+                    <button
+                      type="button"
+                      onClick={executeConfirmedSave}
+                      className="min-h-[44px] flex-1 rounded-full bg-red-600 text-xs font-extrabold text-white"
+                    >
+                      Confirm &amp; Push Live (2/2)
+                    </button>
+                  </div>
+                </>
+              )}
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </>
   );
 }

@@ -21,6 +21,7 @@ import { CATEGORIES, PRODUCTS, REAL_COMBOS, STORE_INFO } from './data/bakeryData
 import { EASE_OUT, PRESS_TAP } from './utils/motion';
 import { getStoreOpenStatus } from './utils/hours';
 import { fetchMenuWithSheetFallback } from './utils/sheetMenu';
+import { resolveStoreMeta } from './utils/storeDisplay';
 import LoadingSkeleton from './components/LoadingSkeleton';
 import EntranceDoors from './components/EntranceDoors';
 import {
@@ -91,6 +92,15 @@ export default function App() {
   const [activeOffers, setActiveOffers] = useState({ banners: [], combos: [] });
   const [realOrderCounts, setRealOrderCounts] = useState({});
   const [storeSettings, setStoreSettings] = useState({
+    shopName: STORE_INFO.name,
+    shopTagline: STORE_INFO.tagline,
+    heroHeadline: STORE_INFO.heroHeadline,
+    shopAddress: STORE_INFO.address,
+    shortAddress: STORE_INFO.shortAddress,
+    hoursCounter: STORE_INFO.hoursCounter,
+    hoursDelivery: STORE_INFO.hoursDelivery,
+    whatsappNumber: STORE_INFO.whatsappNumber,
+    phoneDisplay: STORE_INFO.phoneDisplay,
     shopLat: STORE_INFO.shopLat,
     shopLng: STORE_INFO.shopLng,
     codRadiusKm: STORE_INFO.codRadiusKm,
@@ -102,6 +112,7 @@ export default function App() {
     deliveryEnabled: true,
     customCakeAdvancePct: 50,
   });
+  const storeMeta = useMemo(() => resolveStoreMeta(storeSettings), [storeSettings]);
   const [menuSource, setMenuSource] = useState('local');
   const [storeStatus, setStoreStatus] = useState(() => getStoreOpenStatus());
 
@@ -671,7 +682,7 @@ export default function App() {
             />
             <div className="min-w-0">
               <span className="font-display block truncate text-sm leading-none uppercase text-[var(--ink)] sm:text-lg">
-                {STORE_INFO.name}
+                {storeMeta.shopName}
               </span>
               <span className="mt-0.5 flex items-center gap-1 truncate text-[10px] font-semibold text-[var(--ink-muted)] sm:gap-1.5 sm:text-[11px]">
                 <span
@@ -877,6 +888,7 @@ export default function App() {
           setActiveHeroIdx={setActiveHeroIdx}
           lastAdded={lastAdded}
           storeStatus={storeStatus}
+          storeSettings={storeSettings}
           onOpenProduct={(p) => {
             trackEvent('dish_view', p?.id);
             setSelectedProduct(p);
@@ -1147,7 +1159,11 @@ export default function App() {
         </section>
 
         {/* From the Kitchen + Inside Counter + Evening Invitation */}
-        <KitchenAndEveningSection onRequireWhatsApp={openWhatsAppProtected} user={user} />
+        <KitchenAndEveningSection
+          onRequireWhatsApp={openWhatsAppProtected}
+          user={user}
+          storeSettings={storeSettings}
+        />
 
         {/* Verified Store Highlights & Direct Contact */}
         <section className="mx-auto max-w-[1200px] px-4 py-4">
@@ -1213,14 +1229,14 @@ export default function App() {
             </div>
             <div className="flex flex-wrap gap-2.5">
               <button
-                onClick={() => openWhatsAppProtected(`https://wa.me/${STORE_INFO.whatsappNumber}`)}
+                onClick={() => openWhatsAppProtected(`https://wa.me/${storeMeta.whatsappNumber}`)}
                 className="flex min-h-[44px] items-center gap-2 rounded-full bg-emerald-600 px-5 text-xs font-bold text-white hover:bg-emerald-500"
               >
                 <MessageCircle className="h-4 w-4" />
-                <span>{user ? 'WhatsApp +91 96666 69169' : 'Sign in & Order on WhatsApp'}</span>
+                <span>{user ? `WhatsApp ${storeMeta.waDisplay}` : 'Sign in & Order on WhatsApp'}</span>
               </button>
               <a
-                href={STORE_INFO.mapsUrl}
+                href={storeMeta.mapsUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="flex min-h-[44px] items-center gap-2 rounded-full bg-white/14 px-5 text-xs font-bold text-white hover:bg-white/25"
@@ -1238,17 +1254,17 @@ export default function App() {
         <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
           <div className="space-y-1.5">
             <p className="font-display text-xl uppercase text-[var(--ink)]">
-              {STORE_INFO.name} · {STORE_INFO.altName}
+              {storeMeta.shopName} · {STORE_INFO.altName}
             </p>
             <p className="flex items-start gap-1.5">
               <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-              <span>{STORE_INFO.address}</span>
+              <span>{storeMeta.shopAddress}</span>
             </p>
             <p>
-              Counter: {STORE_INFO.hoursCounter} · Web 5 km Delivery: {STORE_INFO.hoursDelivery}
+              Counter: {storeMeta.hoursCounter} · Web 5 km Delivery: {storeMeta.hoursDelivery}
             </p>
             <p className="font-medium text-[var(--ink-muted)]">
-              {storeSettings?.fssaiNumber || STORE_INFO.fssaiNumber}
+              {storeMeta.fssaiNumber}
             </p>
           </div>
 
@@ -1263,7 +1279,7 @@ export default function App() {
               305+ Price List
             </button>
             <a
-              href={STORE_INFO.mapsUrl}
+              href={storeMeta.mapsUrl}
               target="_blank"
               rel="noopener noreferrer"
               className="hover:underline"
@@ -1273,8 +1289,8 @@ export default function App() {
             <button onClick={() => setOrderModalOpen(true)} className="hover:underline">
               Tell Owner Privately / Orders
             </button>
-            <a href={`tel:+${STORE_INFO.phoneRaw}`} className="hover:underline">
-              {STORE_INFO.phoneDisplay}
+            <a href={storeMeta.telHref} className="hover:underline">
+              {storeMeta.phoneDisplay}
             </a>
           </div>
         </div>
@@ -1423,6 +1439,7 @@ export default function App() {
         {orderModalOpen && (
           <OrderStatusModal
             user={user}
+            storeSettings={storeSettings}
             onRequireSignIn={() => setSignInGateOpen(true)}
             onClose={() => setOrderModalOpen(false)}
           />

@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { STORE_INFO } from '../data/bakeryData';
 import { EASE_OUT, PRESS_TAP } from '../utils/motion';
+import { resolveStoreMeta } from '../utils/storeDisplay';
 
 const STATUS_BADGES = {
   new: { label: 'Received by Counter', cls: 'bg-amber-500/20 text-amber-800' },
@@ -30,8 +31,9 @@ const PAY_BADGES = {
   rejected: { label: 'UTR Not Matched', cls: 'bg-red-500/20 text-red-700' },
 };
 
-export default function OrderStatusModal({ user, onRequireSignIn, onClose }) {
+export default function OrderStatusModal({ user, storeSettings, onRequireSignIn, onClose }) {
   const prefersReduced = useReducedMotion();
+  const meta = resolveStoreMeta(storeSettings);
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(false);
 
@@ -232,10 +234,10 @@ export default function OrderStatusModal({ user, onRequireSignIn, onClose }) {
               <MapPin className="h-3.5 w-3.5" />
               <span>Indian Bakery Counter</span>
             </div>
-            <p className="mt-1 text-xs text-[var(--ink)]">{STORE_INFO.address}</p>
+            <p className="mt-1 text-xs text-[var(--ink)]">{meta.shopAddress}</p>
           </div>
           <a
-            href={STORE_INFO.mapsUrl}
+            href={meta.mapsUrl}
             target="_blank"
             rel="noopener noreferrer"
             className="min-h-[38px] shrink-0 rounded-full bg-[#0E0C0E] px-4 py-2 text-xs font-bold text-white"
@@ -320,7 +322,7 @@ export default function OrderStatusModal({ user, onRequireSignIn, onClose }) {
 
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
             <a
-              href={`https://wa.me/${STORE_INFO.whatsappNumber}`}
+              href={`https://wa.me/${meta.whatsappNumber}`}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 hover:underline"

@@ -95,6 +95,16 @@ export function requireOwner(req, res) {
 
 export const DEFAULT_SETTINGS = {
   shop_name: 'INDIAN BAKERY',
+  shop_tagline: 'Fresh bakes by day. Midnight bites till 12.',
+  hero_headline:
+    'Freshly baked celebration cakes, ₹20 pastries, and hot café bites made daily in Padmavathi Colony. Pick up at the counter or order straight to your door until midnight.',
+  shop_address:
+    'Q23C+9VV, Hyderabad Rd, beside Himalayan Restaurant, Padmavathi Colony, Mahbubnagar, Telangana 509001',
+  short_address: 'Padmavathi Colony, Hyderabad Rd, Mahbubnagar',
+  hours_counter: '10:00 AM – 12:00 AM (Mon – Sun)',
+  hours_delivery: '8:00 AM – 9:00 PM (5 km web delivery)',
+  whatsapp_number: '919666669169',
+  phone_display: '096666 69169',
   shop_lat: 16.753488,
   shop_lng: 78.022172,
   cod_radius_km: 5,

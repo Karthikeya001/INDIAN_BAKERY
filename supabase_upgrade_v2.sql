@@ -46,5 +46,16 @@ create table if not exists public.admin_activity_log (
 
 create index if not exists idx_activity_created_at on public.admin_activity_log (created_at desc);
 
+-- Stage 4+: Editable WhatsApp, Call Phone, Storefront Identity & Address in Owner Console
+alter table public.bakery_settings
+  add column if not exists shop_tagline text not null default 'Fresh bakes by day. Midnight bites till 12.',
+  add column if not exists hero_headline text not null default 'Freshly baked celebration cakes, ₹20 pastries, and hot café bites made daily in Padmavathi Colony. Pick up at the counter or order straight to your door until midnight.',
+  add column if not exists shop_address text not null default 'Q23C+9VV, Hyderabad Rd, beside Himalayan Restaurant, Padmavathi Colony, Mahbubnagar, Telangana 509001',
+  add column if not exists short_address text not null default 'Padmavathi Colony, Hyderabad Rd, Mahbubnagar',
+  add column if not exists hours_counter text not null default '10:00 AM – 12:00 AM (Mon – Sun)',
+  add column if not exists hours_delivery text not null default '8:00 AM – 9:00 PM (5 km web delivery)',
+  add column if not exists whatsapp_number text not null default '919666669169',
+  add column if not exists phone_display text not null default '096666 69169';
+
 alter table public.offers enable row level security;
 alter table public.admin_activity_log enable row level security;

@@ -3,6 +3,7 @@ import { motion, useReducedMotion } from 'framer-motion';
 import { Clock, Flame, MapPin, MessageCircle, Sparkles } from 'lucide-react';
 import { STORE_INFO } from '../data/bakeryData';
 import { EASE_OUT, PRESS_TAP } from '../utils/motion';
+import { resolveStoreMeta } from '../utils/storeDisplay';
 
 export function CinematicWelcomeBanner({ onExploreMenu, onOpenFullMenu }) {
   const prefersReduced = useReducedMotion();
@@ -129,8 +130,9 @@ export function CinematicWelcomeBanner({ onExploreMenu, onOpenFullMenu }) {
   );
 }
 
-export function KitchenAndEveningSection({ onRequireWhatsApp, user }) {
+export function KitchenAndEveningSection({ onRequireWhatsApp, user, storeSettings }) {
   const prefersReduced = useReducedMotion();
+  const meta = resolveStoreMeta(storeSettings);
 
   return (
     <section className="mx-auto max-w-[1200px] px-4 py-8 space-y-6">
@@ -246,13 +248,13 @@ export function KitchenAndEveningSection({ onRequireWhatsApp, user }) {
               Visit Indian Bakers Tonight
             </h3>
             <p className="mt-1 text-xs text-white/80">
-              {STORE_INFO.shortAddress} · Free street parking outside
+              {meta.shortAddress} · Free street parking outside
             </p>
             <div className="mt-3 flex flex-wrap gap-2">
               <button
                 onClick={() =>
                   onRequireWhatsApp &&
-                  onRequireWhatsApp(`https://wa.me/${STORE_INFO.whatsappNumber}`)
+                  onRequireWhatsApp(`https://wa.me/${meta.whatsappNumber}`)
                 }
                 className="flex min-h-[40px] items-center gap-1.5 rounded-full bg-emerald-600 px-4 text-xs font-bold text-white hover:bg-emerald-500"
               >
@@ -260,7 +262,7 @@ export function KitchenAndEveningSection({ onRequireWhatsApp, user }) {
                 <span>{user ? 'WhatsApp Order' : 'Sign in & WhatsApp'}</span>
               </button>
               <a
-                href={STORE_INFO.mapsUrl}
+                href={meta.mapsUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="flex min-h-[40px] items-center gap-1.5 rounded-full bg-white/16 px-4 text-xs font-bold text-white backdrop-blur-md hover:bg-white/25"

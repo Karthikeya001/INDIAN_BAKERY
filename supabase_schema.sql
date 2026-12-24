@@ -2,10 +2,18 @@
 
 create extension if not exists pgcrypto;
 
--- 1. Live Store Settings & Geofence Rules
+-- 1. Live Store Settings, Contact Numbers, Copy & Geofence Rules
 create table if not exists public.bakery_settings (
   id integer primary key default 1 check (id = 1),
   shop_name text not null default 'INDIAN BAKERY',
+  shop_tagline text not null default 'Fresh bakes by day. Midnight bites till 12.',
+  hero_headline text not null default 'Freshly baked celebration cakes, ₹20 pastries, and hot café bites made daily in Padmavathi Colony. Pick up at the counter or order straight to your door until midnight.',
+  shop_address text not null default 'Q23C+9VV, Hyderabad Rd, beside Himalayan Restaurant, Padmavathi Colony, Mahbubnagar, Telangana 509001',
+  short_address text not null default 'Padmavathi Colony, Hyderabad Rd, Mahbubnagar',
+  hours_counter text not null default '10:00 AM – 12:00 AM (Mon – Sun)',
+  hours_delivery text not null default '8:00 AM – 9:00 PM (5 km web delivery)',
+  whatsapp_number text not null default '919666669169',
+  phone_display text not null default '096666 69169',
   shop_lat double precision not null default 16.753488,
   shop_lng double precision not null default 78.022172,
   cod_radius_km double precision not null default 5.0,

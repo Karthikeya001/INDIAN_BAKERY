@@ -147,6 +147,16 @@ export default function AdminDashboard({
       setData(json);
       if (!silent && json.settings) {
         setSettingsForm({
+          shopName: json.settings.shop_name || 'INDIAN BAKERY',
+          shopTagline:
+            json.settings.shop_tagline || 'Fresh bakes by day. Midnight bites till 12.',
+          heroHeadline: json.settings.hero_headline || '',
+          shopAddress: json.settings.shop_address || '',
+          shortAddress: json.settings.short_address || '',
+          hoursCounter: json.settings.hours_counter || '10:00 AM – 12:00 AM (Mon – Sun)',
+          hoursDelivery: json.settings.hours_delivery || '8:00 AM – 9:00 PM (5 km web delivery)',
+          whatsappNumber: json.settings.whatsapp_number || '919666669169',
+          phoneDisplay: json.settings.phone_display || '096666 69169',
           manualOpenOverride: json.settings.manual_open_override || 'auto',
           deliveryEnabled: Boolean(json.settings.delivery_enabled),
           codRadiusKm: String(json.settings.cod_radius_km ?? 5),
@@ -540,6 +550,7 @@ export default function AdminDashboard({
           <AdminSettingsTab
             settingsForm={settingsForm}
             setSettingsForm={setSettingsForm}
+            savedSettings={data?.settings || {}}
             orders={data?.orders || []}
             savingKey={savingId}
             onRunAction={runAction}
@@ -556,6 +567,7 @@ export default function AdminDashboard({
                   tab === 'settings' && settingsForm
                     ? {
                         ...data.settings,
+                        shop_name: settingsForm.shopName || data.settings.shop_name,
                         manual_open_override: settingsForm.manualOpenOverride,
                         delivery_enabled: settingsForm.deliveryEnabled,
                         cod_radius_km: Number(settingsForm.codRadiusKm) || data.settings.cod_radius_km,

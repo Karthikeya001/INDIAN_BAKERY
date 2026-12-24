@@ -3,6 +3,7 @@ import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { ArrowRight, ChevronLeft, ChevronRight, MapPin, Phone, Sparkles } from 'lucide-react';
 import { STORE_INFO } from '../data/bakeryData';
 import { EASE_OUT, FLOAT_LOOP, PRESS_TAP, SPRING_POP } from '../utils/motion';
+import { resolveStoreMeta } from '../utils/storeDisplay';
 import RollingNumber from './RollingNumber';
 import VegMark from './VegMark';
 
@@ -12,11 +13,13 @@ export default function HeroStage({
   setActiveHeroIdx,
   lastAdded,
   storeStatus,
+  storeSettings,
   onOpenProduct,
   onOpenBundle,
   onOpenFullMenu,
 }) {
   const prefersReduced = useReducedMotion();
+  const meta = resolveStoreMeta(storeSettings);
   const product = spotlightProducts[activeHeroIdx] || spotlightProducts[0];
   const [imgMode, setImgMode] = useState('cutout'); // fallback cleanly to scene if needed
 
@@ -58,7 +61,7 @@ export default function HeroStage({
               <div className="flex items-center gap-2">
                 <motion.a
                   whileTap={PRESS_TAP}
-                  href={`tel:+${STORE_INFO.phoneRaw}`}
+                  href={meta.telHref}
                   aria-label="Call Indian Bakery"
                   className="flex h-11 w-11 items-center justify-center rounded-full bg-white/14 text-white backdrop-blur-md transition hover:bg-white/24 focus-visible:outline-2 focus-visible:outline-white"
                 >
@@ -238,13 +241,13 @@ export default function HeroStage({
               {STORE_INFO.established} · {STORE_INFO.altName}
             </span>
             <h1 className="font-display mt-3 text-[38px] leading-[0.95] text-[var(--ink)] uppercase sm:text-[52px]">
-              {STORE_INFO.name}
+              {meta.shopName}
               <span className="font-serif-editorial block pt-1 text-[22px] font-semibold tracking-normal text-[var(--accent)] normal-case sm:text-[26px]">
-                {STORE_INFO.tagline}
+                {meta.shopTagline}
               </span>
             </h1>
             <p className="mt-3 text-[15px] leading-relaxed text-[var(--ink-muted)] sm:text-base">
-              {STORE_INFO.heroHeadline}
+              {meta.heroHeadline}
             </p>
           </motion.div>
 
@@ -342,10 +345,10 @@ export default function HeroStage({
           <div className="flex items-center justify-between gap-2 rounded-[16px] bg-[var(--surface)] px-3.5 py-2.5 text-[11px] font-medium text-[var(--ink-muted)] sm:rounded-[20px] sm:px-4 sm:py-3 sm:text-xs">
             <span className="truncate">
               <span className="font-bold text-[var(--ink)]">Visit:</span>{' '}
-              {STORE_INFO.shortAddress}
+              {meta.shortAddress}
             </span>
             <a
-              href={STORE_INFO.mapsUrl}
+              href={meta.mapsUrl}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex shrink-0 items-center gap-1 font-bold text-[var(--accent)] hover:underline"

@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { FULL_MENU_DIRECTORY, STORE_INFO } from '../data/bakeryData';
 import { EASE_OUT, PRESS_TAP, SPRING_POP } from '../utils/motion';
+import { resolveStoreMeta } from '../utils/storeDisplay';
 import RollingNumber from './RollingNumber';
 import UpiQrCard from './UpiQrCard';
 import VegMark from './VegMark';
@@ -217,8 +218,9 @@ export default function CustomMenuModal({
       const waText = `${eggWarn}Hi INDIAN BAKERY! Verified Custom Cake Booking *${data.order.id}*:\n• Customer: ${user.name} (${cleanPhone})\n• Occasion: ${occasion}\n• Weight: ${selectedWeight.label} (${selectedWeight.serves})\n• Style: ${dietary}\n• Flavour: ${cakeFlavor}\n• Pickup: ${pickupDate} · ${pickupSlot}\n• Advance Paid (UPI UTR): *₹${data.order.advance_due}* (UTR: ${upiUtr.trim()})${
         customMsg.trim() ? `\n• Message on Cake: "${customMsg.trim()}"` : ''
       }\n\n_(Sending reference photo right here!)_`;
+      const meta = resolveStoreMeta(storeSettings);
       window.open(
-        `https://wa.me/${STORE_INFO.whatsappNumber}?text=${encodeURIComponent(waText)}`,
+        `https://wa.me/${meta.whatsappNumber}?text=${encodeURIComponent(waText)}`,
         '_blank',
         'noopener,noreferrer'
       );
@@ -724,11 +726,11 @@ export default function CustomMenuModal({
                     </span>
                   </button>
                   <a
-                    href={`tel:+${STORE_INFO.phoneRaw}`}
+                    href={resolveStoreMeta(storeSettings).telHref}
                     className="flex min-h-[48px] items-center justify-center gap-2 rounded-full bg-[var(--card)] px-5 text-xs font-bold text-[var(--ink)] soft-card-shadow"
                   >
                     <Phone className="h-4 w-4" />
-                    <span>Call {STORE_INFO.phoneDisplay}</span>
+                    <span>Call {resolveStoreMeta(storeSettings).phoneDisplay}</span>
                   </a>
                 </div>
               </motion.div>

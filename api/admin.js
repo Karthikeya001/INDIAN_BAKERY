@@ -637,6 +637,54 @@ export default async function handler(req, res) {
         }
         patch.custom_cake_advance_pct = pct;
       }
+      if (body.shopName !== undefined) {
+        const sn = String(body.shopName || '').trim().slice(0, 60);
+        if (sn.length < 2) return res.status(400).json({ error: 'Shop name is too short.' });
+        patch.shop_name = sn;
+      }
+      if (body.shopTagline !== undefined) {
+        patch.shop_tagline = String(body.shopTagline || '').trim().slice(0, 100);
+      }
+      if (body.heroHeadline !== undefined) {
+        patch.hero_headline = String(body.heroHeadline || '').trim().slice(0, 260);
+      }
+      if (body.shopAddress !== undefined) {
+        patch.shop_address = String(body.shopAddress || '').trim().slice(0, 220);
+      }
+      if (body.shortAddress !== undefined) {
+        patch.short_address = String(body.shortAddress || '').trim().slice(0, 100);
+      }
+      if (body.hoursCounter !== undefined) {
+        patch.hours_counter = String(body.hoursCounter || '').trim().slice(0, 80);
+      }
+      if (body.hoursDelivery !== undefined) {
+        patch.hours_delivery = String(body.hoursDelivery || '').trim().slice(0, 80);
+      }
+      if (body.whatsappNumber !== undefined) {
+        const digits = String(body.whatsappNumber || '').replace(/\D/g, '');
+        const cleanWa =
+          digits.length === 10
+            ? `91${digits}`
+            : digits.length === 12 && digits.startsWith('91')
+              ? digits
+              : null;
+        if (!cleanWa || !/^91[6-9]\d{9}$/.test(cleanWa)) {
+          return res.status(400).json({
+            error: 'WhatsApp number must be a valid 10-digit Indian mobile number (e.g. 9666669169 or 919666669169).',
+          });
+        }
+        patch.whatsapp_number = cleanWa;
+      }
+      if (body.phoneDisplay !== undefined) {
+        const pd = String(body.phoneDisplay || '').trim().slice(0, 30);
+        const pdDigits = pd.replace(/\D/g, '');
+        if (pdDigits.length < 10 || pdDigits.length > 13) {
+          return res.status(400).json({
+            error: 'Call phone number must contain a valid 10-digit phone number.',
+          });
+        }
+        patch.phone_display = pd;
+      }
 
       const { data, error } = await sb
         .from('bakery_settings')
@@ -644,17 +692,19 @@ export default async function handler(req, res) {
         .eq('id', 1)
         .select()
         .single();
-      if (error) return res.status(400).json({ error: 'Settings update failed.' });
-      await logOwnerActivity(
-        sb,
-        owner.email,
-        'update_settings',
-        patch.manual_open_override
-          ? `Shop switch set to ${patch.manual_open_override}`
-          : patch.delivery_enabled !== undefined
-            ? `Delivery ${patch.delivery_enabled ? 'ON' : 'PAUSED'}`
-            : 'Updated store settings'
-      );
+      if (error) {
+        return res.status(400).json({
+          error: 'Settings update failed. Make sure you ran the latest supabase_upgrade_v2.sql in Supabase.',
+        });
+      }
+      const changeSummary = patch.manual_open_override
+        ? `Shop switch set to ${patch.manual_open_override}`
+        : patch.delivery_enabled !== undefined
+          ? `Delivery ${patch.delivery_enabled ? 'ON' : 'PAUSED'}`
+          : patch.whatsapp_number
+            ? `Updated store & contact settings (WA: ${patch.whatsapp_number})`
+            : 'Updated store settings';
+      await logOwnerActivity(sb, owner.email, 'update_settings', changeSummary);
       return res.status(200).json({ settings: data });
     }
 
