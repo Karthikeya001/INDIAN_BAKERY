@@ -33,6 +33,7 @@ import AdminAnalyticsTab from './AdminAnalyticsTab';
 import AdminSettingsTab from './AdminSettingsTab';
 import AdminActivityDrawer from './AdminActivityDrawer';
 import AdminPhonePreview from './AdminPhonePreview';
+import { startBackgroundHeartbeatTimer } from '../utils/backgroundHeartbeat';
 import { EASE_OUT } from '../utils/motion';
 import { playOrderChime } from '../utils/sound';
 
@@ -253,14 +254,15 @@ export default function AdminDashboard({
         fetchSnapshot({ silent: true });
       }
     }, 15000);
-    const heartbeatId = setInterval(sendHeartbeat, 30000);
+    sendHeartbeat();
+    const stopHbTimer = startBackgroundHeartbeatTimer(sendHeartbeat, 25000);
     const onVisHb = () => {
       if (document.visibilityState === 'visible') sendHeartbeat();
     };
     document.addEventListener('visibilitychange', onVisHb);
     return () => {
       clearInterval(pollId);
-      clearInterval(heartbeatId);
+      stopHbTimer();
       document.removeEventListener('visibilitychange', onVisHb);
     };
   }, [hasAdminAccess]);

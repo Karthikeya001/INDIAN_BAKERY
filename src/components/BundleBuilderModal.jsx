@@ -148,12 +148,12 @@ export default function BundleBuilderModal({
     [orderMode, tableQrCode, gps, storeSettings]
   );
 
-  const bundleCatalog = useMemo(() => {
+  const cartItemsList = useMemo(() => cart.map((c) => ({ ...c, inCart: true })), [cart]);
+  const optionalAddOns = useMemo(() => {
     const idsInCart = new Set(cart.map((c) => c.id));
-    const cartCards = cart.map((c) => ({ ...c, inCart: true }));
-    const extras = products
+    return products
       .filter((p) => !idsInCart.has(p.id) && p.inStock)
-      .slice(0, Math.max(0, 4 - cartCards.length))
+      .slice(0, Math.max(0, 4 - cartItemsList.length))
       .map((p) => ({
         ...p,
         cartKey: `${p.id}-default`,
@@ -163,8 +163,7 @@ export default function BundleBuilderModal({
         selectedVariant: p.variants[0],
         inCart: false,
       }));
-    return [...cartCards, ...extras];
-  }, [cart, products]);
+  }, [cart, cartItemsList.length, products]);
 
   const totalItems = cart.reduce((sum, item) => sum + item.qty, 0);
   const subtotal = cart.reduce((sum, item) => sum + item.unitPrice * item.qty, 0);
@@ -524,14 +523,25 @@ export default function BundleBuilderModal({
           </div>
         ) : (
           <>
-            {/* Store Closed Alert */}
+            {/* Store Closed / Counter Offline Alert */}
             {!isStoreOpen && (
-              <div className="mt-4 flex items-center gap-2.5 rounded-[16px] bg-amber-500/15 px-4 py-3 text-xs font-semibold text-amber-800">
-                <AlertCircle className="h-4 w-4 shrink-0" />
-                <span>
-                  Counter is currently closed (10 AM – 12 AM). You can pre-order a Custom Cake
-                  anytime via Full Menu → Custom Cake Studio.
-                </span>
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-[16px] bg-amber-500/15 px-4 py-3 text-xs font-semibold text-amber-900">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <AlertCircle className="h-4 w-4 shrink-0" />
+                  <span>
+                    {storeStatus?.orderingPaused
+                      ? storeStatus.statusText
+                      : 'Counter is currently closed (10 AM – 12 AM). You can pre-order a Custom Cake anytime via Full Menu → Custom Cake Studio.'}
+                  </span>
+                </div>
+                {storeStatus?.orderingPaused && (
+                  <a
+                    href={resolveStoreMeta(storeSettings).telHref}
+                    className="rounded-full bg-[#17120F] px-3 py-1.5 text-[11px] font-extrabold text-[#F2B400]"
+                  >
+                    Call {resolveStoreMeta(storeSettings).phoneDisplay}
+                  </a>
+                )}
               </div>
             )}
 
@@ -569,39 +579,53 @@ export default function BundleBuilderModal({
               })}
             </div>
 
-            {/* Cart Cards */}
-            <div className="mt-4 grid gap-3 sm:grid-cols-2">
-              {bundleCatalog.map((item, idx) => (
-                <motion.div
-                  key={item.cartKey || item.id}
-                  initial={prefersReduced ? {} : { opacity: 0, y: 12 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ delay: idx * 0.05, duration: 0.35, ease: EASE_OUT }}
-                  className="flex min-w-0 items-center justify-between gap-2.5 rounded-[20px] p-3 text-white shadow-md sm:p-3.5"
-                  style={{
-                    background: `radial-gradient(circle at 25% 25%, ${item.colourWorld.light}, ${item.colourWorld.dark})`,
-                  }}
-                >
-                  <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                    <img
-                      src={item.sceneImage}
-                      alt={item.name}
-                      className="h-12 w-12 shrink-0 rounded-[12px] object-cover ring-2 ring-white/20 sm:h-14 sm:w-14"
-                    />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5">
-                        <VegMark veg={item.veg} />
-                        <div className="truncate text-sm font-bold">{item.name}</div>
-                      </div>
-                      <div className="mt-0.5 truncate text-[11px] text-white/75">
-                        {item.selectedSize} · ₹{item.unitPrice}
-                      </div>
-                    </div>
-                  </div>
+            {/* SECTION A: Items Actually In Customer's Tray (Only These Will Be Ordered) */}
+            <div className="mt-4">
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <p className="text-xs font-extrabold tracking-wide text-[var(--ink)] uppercase">
+                  In Your Tray ({totalItems} {totalItems === 1 ? 'item' : 'items'} · ₹{subtotal})
+                </p>
+                <span className="text-[11px] font-bold text-emerald-700">
+                  Only these items are in your order
+                </span>
+              </div>
 
-                  <div className="flex shrink-0 items-center gap-1 rounded-full bg-black/35 p-1">
-                    {item.qty > 0 ? (
-                      <>
+              {cartItemsList.length === 0 ? (
+                <div className="rounded-[18px] border border-dashed border-black/20 bg-[var(--surface)] p-4 text-center text-xs font-semibold text-[var(--ink-muted)]">
+                  Your tray is empty right now. Tap <strong>+ Add</strong> on any quick item below
+                  or pick dishes from the menu.
+                </div>
+              ) : (
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {cartItemsList.map((item, idx) => (
+                    <motion.div
+                      key={item.cartKey || item.id}
+                      initial={prefersReduced ? {} : { opacity: 0, y: 12 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ delay: idx * 0.05, duration: 0.35, ease: EASE_OUT }}
+                      className="flex min-w-0 items-center justify-between gap-2.5 rounded-[20px] p-3 text-white shadow-md sm:p-3.5"
+                      style={{
+                        background: `radial-gradient(circle at 25% 25%, ${item.colourWorld.light}, ${item.colourWorld.dark})`,
+                      }}
+                    >
+                      <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                        <img
+                          src={item.sceneImage}
+                          alt={item.name}
+                          className="h-12 w-12 shrink-0 rounded-[12px] object-cover ring-2 ring-white/20 sm:h-14 sm:w-14"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <VegMark veg={item.veg} />
+                            <div className="truncate text-sm font-bold">{item.name}</div>
+                          </div>
+                          <div className="mt-0.5 truncate text-[11px] text-white/75">
+                            {item.selectedSize} · ₹{item.unitPrice} each
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex shrink-0 items-center gap-1 rounded-full bg-black/35 p-1">
                         <motion.button
                           whileTap={PRESS_TAP}
                           onClick={() => onUpdateQty(item.cartKey, item.qty - 1)}
@@ -619,8 +643,46 @@ export default function BundleBuilderModal({
                         >
                           <Plus className="h-3.5 w-3.5" />
                         </motion.button>
-                      </>
-                    ) : (
+                      </div>
+                    </motion.div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* SECTION B: Optional Suggestions (Clearly Separate — NOT in Tray Unless Added) */}
+            {optionalAddOns.length > 0 && (
+              <div className="mt-4 rounded-[20px] border border-dashed border-black/15 bg-[var(--surface)]/75 p-3.5">
+                <div className="mb-2.5 flex flex-wrap items-center justify-between gap-1">
+                  <p className="text-[11px] font-extrabold tracking-wide text-[var(--ink)] uppercase">
+                    Optional Quick Add-Ons
+                  </p>
+                  <span className="text-[11px] font-semibold text-[var(--ink-muted)]">
+                    Not in your order unless you tap <strong>+ Add</strong>
+                  </span>
+                </div>
+                <div className="grid gap-2.5 sm:grid-cols-2">
+                  {optionalAddOns.map((item) => (
+                    <div
+                      key={item.cartKey || item.id}
+                      className="flex min-w-0 items-center justify-between gap-2 rounded-[16px] bg-white p-2.5 text-[#17120F] shadow-sm ring-1 ring-black/8"
+                    >
+                      <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                        <img
+                          src={item.sceneImage}
+                          alt={item.name}
+                          className="h-10 w-10 shrink-0 rounded-[10px] object-cover ring-1 ring-black/10"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <VegMark veg={item.veg} />
+                            <div className="truncate text-xs font-extrabold">{item.name}</div>
+                          </div>
+                          <div className="mt-0.5 truncate text-[11px] text-[#665B54]">
+                            {item.selectedSize} · ₹{item.unitPrice}
+                          </div>
+                        </div>
+                      </div>
                       <motion.button
                         whileTap={PRESS_TAP}
                         onClick={() =>
@@ -632,16 +694,16 @@ export default function BundleBuilderModal({
                             personalNote: '',
                           })
                         }
-                        className="flex h-8 items-center gap-1 rounded-full bg-white px-2.5 text-xs font-bold text-[#0E0C0E]"
+                        className="flex h-8 shrink-0 items-center gap-1 rounded-full bg-[#17120F] px-3 text-xs font-extrabold text-[#F2B400]"
                       >
                         <Plus className="h-3.5 w-3.5" />
                         <span>Add</span>
                       </motion.button>
-                    )}
-                  </div>
-                </motion.div>
-              ))}
-            </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {/* Payment Policy & GPS Claim Card */}
             <div className="mt-5 rounded-[20px] border border-black/10 bg-[var(--card)] p-4 soft-card-shadow">

@@ -18,7 +18,7 @@ values (
   'Pastries & Jars',
   'Classic caramel-coated chocolate melody bite for quick counter & UPI orders.',
   '₹1 Sweet',
-  '/assets/scenes/fudge-chocolate-brownie.webp',
+  '/assets/scenes/chocolate-melody.webp',
   1,
   1,
   true,

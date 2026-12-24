@@ -345,8 +345,21 @@ export default function App() {
       setLoading(false);
     });
     refreshLiveStore();
+    const storePollId = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        refreshLiveStore();
+      }
+    }, 30000);
+    const onStoreFocus = () => {
+      if (document.visibilityState === 'visible') {
+        refreshLiveStore();
+      }
+    };
+    document.addEventListener('visibilitychange', onStoreFocus);
     return () => {
       active = false;
+      clearInterval(storePollId);
+      document.removeEventListener('visibilitychange', onStoreFocus);
     };
   }, [refreshLiveStore]);
 

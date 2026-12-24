@@ -21,6 +21,7 @@ import {
   WifiOff,
   XCircle,
 } from 'lucide-react';
+import { startBackgroundHeartbeatTimer } from '../utils/backgroundHeartbeat';
 import { getConfirmableNewOrders, shouldAlarmRingForOrders } from '../utils/counterAlerts';
 import {
   registerAppServiceWorker,
@@ -586,14 +587,15 @@ export default function CounterPwa({
     const pollId = setInterval(() => {
       if (document.visibilityState === 'visible') fetchSnapshot({ silent: true });
     }, 15000);
-    const hbId = setInterval(sendHeartbeat, 30000);
+    sendHeartbeat();
+    const stopHbTimer = startBackgroundHeartbeatTimer(sendHeartbeat, 25000);
     const onVisHb = () => {
       if (document.visibilityState === 'visible') sendHeartbeat();
     };
     document.addEventListener('visibilitychange', onVisHb);
     return () => {
       clearInterval(pollId);
-      clearInterval(hbId);
+      stopHbTimer();
       document.removeEventListener('visibilitychange', onVisHb);
     };
   }, [hasAccess]);

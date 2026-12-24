@@ -738,8 +738,8 @@ export const PRODUCTS = [
       dark: '#381607',
       accent: '#FBBF24',
     },
-    sceneImage: '/assets/scenes/fudge-chocolate-brownie.webp',
-    cutoutImage: '/assets/cutouts/fudge-chocolate-brownie.webp',
+    sceneImage: '/assets/scenes/chocolate-melody.webp',
+    cutoutImage: '/assets/cutouts/chocolate-melody.webp',
     ingredients: [
       '/assets/ingredients/chocolate-chunk.webp',
       '/assets/ingredients/hazelnut.webp',
