@@ -2,7 +2,7 @@ import { getLiveMenuMap } from './_menuCatalog.js';
 import {
   getIstStoreStatus,
   getSessionFromRequest,
-  getStoreSettings,
+  getStoreSettingsStrict,
   getSupabase,
   isSupabaseConfigured,
 } from './_supabase.js';
@@ -20,8 +20,43 @@ export default async function handler(req, res) {
   const sb = getSupabase();
 
   if (req.method === 'GET') {
+    if (!sb) {
+      return res.status(503).json({
+        supabaseConfigured: isSupabaseConfigured(),
+        dbUnavailable: true,
+        status: {
+          isOpen: false,
+          isDeliveryOpen: false,
+          orderingPaused: true,
+          counterOffline: false,
+          shortStatus: 'Ordering Paused',
+          statusText: 'Ordering Paused · Call 096666 69169',
+        },
+        menuOverrides: {},
+        customMenuItems: [],
+        error: 'Ordering paused until database is connected.',
+      });
+    }
+
     try {
-      const settings = await getStoreSettings(sb);
+      const { settings, error: settingsErr } = await getStoreSettingsStrict(sb);
+      if (settingsErr || !settings) {
+        return res.status(503).json({
+          supabaseConfigured: true,
+          dbUnavailable: true,
+          status: {
+            isOpen: false,
+            isDeliveryOpen: false,
+            orderingPaused: true,
+            shortStatus: 'Ordering Paused',
+            statusText: 'Ordering Paused · Call 096666 69169',
+          },
+          menuOverrides: {},
+          customMenuItems: [],
+          error: 'Could not read bakery settings from database.',
+        });
+      }
+
       const status = getIstStoreStatus(settings);
       const liveMenu = await getLiveMenuMap(sb);
 
@@ -161,7 +196,20 @@ export default async function handler(req, res) {
         realOrderCounts,
       });
     } catch {
-      return res.status(500).json({ error: 'Unable to load store configuration.' });
+      return res.status(503).json({
+        supabaseConfigured: true,
+        dbUnavailable: true,
+        status: {
+          isOpen: false,
+          isDeliveryOpen: false,
+          orderingPaused: true,
+          shortStatus: 'Ordering Paused',
+          statusText: 'Ordering Paused · Call 096666 69169',
+        },
+        menuOverrides: {},
+        customMenuItems: [],
+        error: 'Unable to load store configuration from database.',
+      });
     }
   }
 

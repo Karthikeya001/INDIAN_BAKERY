@@ -47,6 +47,7 @@ function installRoleMock(opts = {}) {
       prepay_radius_km: 15,
       manual_open_override: 'open',
       delivery_enabled: true,
+      last_counter_heartbeat_at: new Date().toISOString(),
       ...(opts.settings || {}),
     },
     staff_members: [

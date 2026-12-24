@@ -242,7 +242,7 @@ export default function AdminHomeTab({
               </p>
               <p className="text-xs text-white/70">
                 {deliveryEnabled
-                  ? 'Accepting delivery orders (8 AM – 9 PM IST)'
+                  ? 'Accepting delivery orders (10 AM – 9 PM IST)'
                   : 'Paused — Dine-In & Counter Pickup still work'}
               </p>
             </div>

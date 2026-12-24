@@ -19,6 +19,7 @@ import {
   Smartphone,
   Tag,
   Users,
+  WifiOff,
   X,
 } from 'lucide-react';
 import GoogleOneTap from './GoogleOneTap';
@@ -68,6 +69,11 @@ export default function AdminDashboard({
   const [activityOpen, setActivityOpen] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [highlightedOrderIds, setHighlightedOrderIds] = useState({});
+  const [isOffline, setIsOffline] = useState(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine === false : false
+  );
+  const [offlineReason, setOfflineReason] = useState('');
+  const [lastSyncAt, setLastSyncAt] = useState('');
   const saveTimerRef = useRef(null);
   const undoTimerRef = useRef(null);
   const seenOrderIdsRef = useRef(null);
@@ -105,15 +111,20 @@ export default function AdminDashboard({
       setErr('');
     }
     try {
-      const res = await fetch('/api/admin', { credentials: 'include' });
+      const res = await fetch('/api/admin', { credentials: 'include', cache: 'no-store' });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) {
+        setIsOffline(true);
+        setOfflineReason(json.error || `Server error ${res.status}`);
         if (!silent) {
           setErr(json.error || `Error ${res.status}`);
           setData(null);
         }
         return;
       }
+      setIsOffline(false);
+      setOfflineReason('');
+      setLastSyncAt(new Date().toISOString());
 
       // Detect newly arrived orders after initial snapshot for chime + card highlight
       const incomingOrders = json.orders || [];
@@ -154,7 +165,7 @@ export default function AdminDashboard({
           shopAddress: json.settings.shop_address || '',
           shortAddress: json.settings.short_address || '',
           hoursCounter: json.settings.hours_counter || '10:00 AM – 12:00 AM (Mon – Sun)',
-          hoursDelivery: json.settings.hours_delivery || '8:00 AM – 9:00 PM (5 km web delivery)',
+          hoursDelivery: json.settings.hours_delivery || '10:00 AM – 9:00 PM (15 km UPI delivery)',
           whatsappNumber: json.settings.whatsapp_number || '919666669169',
           phoneDisplay: json.settings.phone_display || '096666 69169',
           manualOpenOverride: json.settings.manual_open_override || 'auto',
@@ -170,6 +181,8 @@ export default function AdminDashboard({
         });
       }
     } catch {
+      setIsOffline(true);
+      setOfflineReason('No internet connection or server unreachable.');
       if (!silent) setErr('Network error loading Owner Console.');
     } finally {
       if (!silent) setLoading(false);
@@ -190,6 +203,24 @@ export default function AdminDashboard({
   }, [user?.isStaff, tab]);
 
   useEffect(() => {
+    const onOnline = () => {
+      setIsOffline(false);
+      setOfflineReason('');
+      if (hasAdminAccess) fetchSnapshot({ silent: true });
+    };
+    const onOffline = () => {
+      setIsOffline(true);
+      setOfflineReason('Browser lost internet / Wi-Fi connection.');
+    };
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, [hasAdminAccess]);
+
+  useEffect(() => {
     if (!hasAdminAccess) {
       setLoading(false);
       return;
@@ -200,7 +231,32 @@ export default function AdminDashboard({
         fetchSnapshot({ silent: true });
       }
     }, 15000);
-    return () => clearInterval(pollId);
+    const heartbeatId = setInterval(async () => {
+      if (document.visibilityState !== 'visible') return;
+      try {
+        const hbRes = await fetch('/api/admin', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify({ action: 'heartbeat' }),
+        });
+        if (!hbRes.ok) {
+          setIsOffline(true);
+          setOfflineReason(`Counter check-in failed (${hbRes.status})`);
+        } else {
+          setIsOffline(false);
+          setOfflineReason('');
+          setLastSyncAt(new Date().toISOString());
+        }
+      } catch {
+        setIsOffline(true);
+        setOfflineReason('Counter device offline — check Wi-Fi.');
+      }
+    }, 30000);
+    return () => {
+      clearInterval(pollId);
+      clearInterval(heartbeatId);
+    };
   }, [hasAdminAccess]);
 
   const runAction = async (payload, successMsg, undoConfig = null, customSavingKey = null) => {
@@ -417,11 +473,18 @@ export default function AdminDashboard({
             )}
 
             <button
-              onClick={fetchSnapshot}
+              onClick={() => fetchSnapshot()}
               className="flex min-h-[40px] items-center gap-1.5 rounded-full bg-white/12 px-3.5 text-xs font-bold transition hover:bg-white/22"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-              <span className="hidden sm:inline">Sync</span>
+              <span className="hidden sm:inline">
+                {lastSyncAt
+                  ? `Synced ${new Date(lastSyncAt).toLocaleTimeString('en-IN', {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}`
+                  : 'Sync'}
+              </span>
             </button>
           </div>
         </div>
@@ -476,6 +539,46 @@ export default function AdminDashboard({
       </header>
 
       <main className="mx-auto max-w-[1440px] px-3 pt-5 sm:px-5">
+        {/* Large High-Visibility OFFLINE Warning for Both Staff & Owner */}
+        {isOffline && (
+          <div
+            role="alert"
+            className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-[22px] border-2 border-red-600 bg-red-600 px-5 py-4 text-white shadow-xl"
+          >
+            <div className="flex min-w-0 items-start gap-3">
+              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white text-red-600">
+                <WifiOff className="h-6 w-6" />
+              </span>
+              <div>
+                <p className="font-display text-xl leading-none uppercase sm:text-2xl">
+                  Offline · Not Receiving Orders
+                </p>
+                <p className="mt-1 text-xs font-bold text-white/95">
+                  {offlineReason || 'Connection or database error detected.'}{' '}
+                  Online customer ordering auto-pauses after 2 minutes without counter check-in.
+                </p>
+                <p className="mt-1 text-[11px] font-semibold text-white/85">
+                  Last update:{' '}
+                  {lastSyncAt
+                    ? new Date(lastSyncAt).toLocaleString('en-IN', {
+                        timeZone: 'Asia/Kolkata',
+                        dateStyle: 'medium',
+                        timeStyle: 'medium',
+                      })
+                    : 'Not synced yet in this session'}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => fetchSnapshot()}
+              className="min-h-[44px] shrink-0 rounded-full bg-white px-5 text-xs font-extrabold text-red-700 shadow"
+            >
+              Retry Connection
+            </button>
+          </div>
+        )}
+
         {isOwner && Array.isArray(data?.ownerAlerts) && data.ownerAlerts.length > 0 && (
           <div className="mb-4 space-y-2">
             {data.ownerAlerts.map((al) => (

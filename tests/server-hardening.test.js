@@ -54,6 +54,7 @@ function installSupabaseFetchMock(opts = {}) {
       manual_open_override: 'open',
       delivery_enabled: true,
       custom_cake_advance_pct: 50,
+      last_counter_heartbeat_at: new Date().toISOString(),
       ...(opts.settings || {}),
     },
     customers: [...(opts.customers || [])],

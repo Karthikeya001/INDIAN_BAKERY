@@ -16,6 +16,14 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import {
+  clearCheckoutDraft,
+  clearPendingOrderAttempt,
+  loadCheckoutDraft,
+  loadPendingOrderAttempt,
+  saveCheckoutDraft,
+  savePendingOrderAttempt,
+} from '../utils/checkoutStorage';
 import { computeClientZone, requestCustomerLocation } from '../utils/location';
 import { EASE_OUT, PRESS_TAP } from '../utils/motion';
 import { buildDraftCopyMessage, buildWhatsAppOrderMessage } from '../utils/orderMessages';
@@ -50,18 +58,26 @@ export default function BundleBuilderModal({
   onProceedToOrder,
 }) {
   const prefersReduced = useReducedMotion();
-  const [orderMode, setOrderMode] = useState(tableQrCode ? 'Dine-In' : 'Counter Pickup');
-  const [customerName, setCustomerName] = useState(user?.name || '');
-  const [customerPhone, setCustomerPhone] = useState('');
-  const [tableNumber, setTableNumber] = useState(tableQrCode ? `Table ${tableQrCode}` : '');
-  const [deliveryAddress, setDeliveryAddress] = useState('');
-  const [orderNote, setOrderNote] = useState('');
+  const initialDraft = useMemo(() => loadCheckoutDraft('tray') || {}, []);
+  const initialPending = useMemo(() => loadPendingOrderAttempt('tray'), []);
+
+  const [orderMode, setOrderMode] = useState(
+    tableQrCode ? 'Dine-In' : initialDraft.orderMode || 'Counter Pickup'
+  );
+  const [customerName, setCustomerName] = useState(initialDraft.customerName || user?.name || '');
+  const [customerPhone, setCustomerPhone] = useState(initialDraft.customerPhone || '');
+  const [tableNumber, setTableNumber] = useState(
+    tableQrCode ? `Table ${tableQrCode}` : initialDraft.tableNumber || ''
+  );
+  const [deliveryAddress, setDeliveryAddress] = useState(initialDraft.deliveryAddress || '');
+  const [orderNote, setOrderNote] = useState(initialDraft.orderNote || '');
   const [idempotencyKey, setIdempotencyKey] = useState(() => makeClientIdempotencyKey());
 
-  // Step 2 UPI state (only populated AFTER server creates order and returns amount + QR)
-  const [pendingUpiOrder, setPendingUpiOrder] = useState(null);
-  const [serverPaymentQr, setServerPaymentQr] = useState(null);
-  const [upiUtr, setUpiUtr] = useState('');
+  // Step 2 UPI state (persisted so reload / UPI app switch never loses pending payment)
+  const [pendingUpiOrder, setPendingUpiOrder] = useState(() => initialPending?.order || null);
+  const [serverPaymentQr, setServerPaymentQr] = useState(() => initialPending?.paymentQr || null);
+  const [upiUtr, setUpiUtr] = useState(() => initialPending?.upiUtr || '');
+  const [readyWhatsAppOrder, setReadyWhatsAppOrder] = useState(null);
 
   const [gps, setGps] = useState(null);
   const [gpsBusy, setGpsBusy] = useState(false);
@@ -82,6 +98,29 @@ export default function BundleBuilderModal({
       setTableNumber(`Table ${tableQrCode}`);
     }
   }, [tableQrCode]);
+
+  useEffect(() => {
+    saveCheckoutDraft('tray', {
+      orderMode,
+      customerName,
+      customerPhone,
+      tableNumber,
+      deliveryAddress,
+      orderNote,
+    });
+  }, [orderMode, customerName, customerPhone, tableNumber, deliveryAddress, orderNote]);
+
+  useEffect(() => {
+    if (pendingUpiOrder) {
+      savePendingOrderAttempt('tray', {
+        order: pendingUpiOrder,
+        paymentQr: serverPaymentQr,
+        upiUtr,
+      });
+    } else {
+      clearPendingOrderAttempt('tray');
+    }
+  }, [pendingUpiOrder, serverPaymentQr, upiUtr]);
 
   const cartSignature = useMemo(
     () => cart.map((c) => `${c.id}:${c.qty}:${c.selectedSize}:${c.selectedVariant}:${c.unitPrice}`).join('|'),
@@ -130,18 +169,19 @@ export default function BundleBuilderModal({
   const totalItems = cart.reduce((sum, item) => sum + item.qty, 0);
   const subtotal = cart.reduce((sum, item) => sum + item.unitPrice * item.qty, 0);
 
-  const isStoreOpen = storeStatus?.isOpen !== false;
-  const isDeliveryOpen = storeStatus?.isDeliveryOpen !== false;
+  const isStoreOpen = storeStatus?.isOpen !== false && !storeStatus?.orderingPaused;
+  const isDeliveryOpen = storeStatus?.isDeliveryOpen !== false && !storeStatus?.orderingPaused;
   const deliveryBlockedByZoneOrHour =
     orderMode === '5km Delivery' && (!isDeliveryOpen || !zoneInfo.deliveryAllowed);
 
   const dynamicTitle = useMemo(() => {
+    if (readyWhatsAppOrder) return `Order Sent · ${readyWhatsAppOrder.order.id}`;
     if (pendingUpiOrder) return `Complete Payment · ${pendingUpiOrder.id}`;
     if (cart.length === 0) return 'Add dishes or pick a quick pairing';
     const parts = cart.slice(0, 3).map((c) => `${c.qty}× ${c.name.split(' ')[0]}`);
     const more = cart.length > 3 ? ` + ${cart.length - 3} more` : '';
     return `Your ${parts.join(' + ')}${more} Order`;
-  }, [cart, pendingUpiOrder]);
+  }, [cart, pendingUpiOrder, readyWhatsAppOrder]);
 
   const handleDetectGps = async () => {
     setGpsBusy(true);
@@ -189,7 +229,7 @@ export default function BundleBuilderModal({
     }
     if (orderMode === '5km Delivery') {
       if (!isDeliveryOpen) {
-        setFormError('5 km Delivery runs 8 AM – 9 PM. Counter Pickup & Dine-In are open till 12 AM.');
+        setFormError('Web Delivery runs 10 AM – 9 PM. Counter Pickup & Dine-In are open till 12 AM.');
         return;
       }
       if (!zoneInfo.deliveryAllowed) {
@@ -267,20 +307,18 @@ export default function BundleBuilderModal({
         tableNumber: tableNumber.trim(),
         locationClaim: zoneInfo.label,
       });
-      window.open(
-        `https://wa.me/${meta.whatsappNumber}?text=${encodeURIComponent(waText)}`,
-        '_blank',
-        'noopener,noreferrer'
-      );
-
-      if (onProceedToOrder) {
-        onProceedToOrder({
+      const waUrl = `https://wa.me/${meta.whatsappNumber}?text=${encodeURIComponent(waText)}`;
+      clearCheckoutDraft('tray');
+      setReadyWhatsAppOrder({
+        order: data.order,
+        waUrl,
+        summaryPayload: {
           order: data.order,
           subtotal: data.order.subtotal,
           orderMode,
           customerName: cleanName,
-        });
-      }
+        },
+      });
     } catch {
       setFormError('Network error while creating your order. Please try again.');
     } finally {
@@ -324,23 +362,23 @@ export default function BundleBuilderModal({
         deliveryAddress: data.order.delivery_address,
         locationClaim: zoneInfo.label,
       });
-      window.open(
-        `https://wa.me/${meta.whatsappNumber}?text=${encodeURIComponent(waText)}`,
-        '_blank',
-        'noopener,noreferrer'
-      );
+      const waUrl = `https://wa.me/${meta.whatsappNumber}?text=${encodeURIComponent(waText)}`;
 
+      clearPendingOrderAttempt('tray');
+      clearCheckoutDraft('tray');
       setPendingUpiOrder(null);
       setServerPaymentQr(null);
       setUpiUtr('');
-      if (onProceedToOrder) {
-        onProceedToOrder({
+      setReadyWhatsAppOrder({
+        order: data.order,
+        waUrl,
+        summaryPayload: {
           order: data.order,
           subtotal: data.order.subtotal,
           orderMode: data.order.order_mode,
           customerName: data.order.customer_name,
-        });
-      }
+        },
+      });
     } catch {
       setFormError('Network error while attaching UTR. Please open My Orders to retry.');
     } finally {
@@ -398,8 +436,43 @@ export default function BundleBuilderModal({
           </div>
         </div>
 
-        {/* Step 2 View: Order Already Created on Server -> Pay Exact Server UPI Amount & Submit UTR */}
-        {pendingUpiOrder ? (
+        {/* Step 3 View: Tap-to-Open WhatsApp Button (iPhone Safari Safe) */}
+        {readyWhatsAppOrder ? (
+          <div className="mt-5 space-y-4">
+            <div className="rounded-[22px] border border-emerald-600/35 bg-emerald-500/12 p-5 text-xs">
+              <p className="flex items-center gap-2 text-sm font-extrabold text-emerald-900">
+                <CheckCircle2 className="h-5 w-5 text-emerald-600" />
+                <span>Order {readyWhatsAppOrder.order.id} Created!</span>
+              </p>
+              <p className="mt-1.5 leading-relaxed text-[var(--ink-muted)]">
+                Your order is saved on the server for ₹{readyWhatsAppOrder.order.subtotal}. Tap the
+                green button below to open WhatsApp cleanly without iPhone or popup blockers.
+              </p>
+            </div>
+            <div className="flex flex-col gap-2.5 sm:flex-row">
+              <a
+                href={readyWhatsAppOrder.waUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex min-h-[52px] flex-1 items-center justify-center gap-2 rounded-full bg-emerald-600 px-5 py-3 text-sm font-extrabold text-white shadow-lg hover:bg-emerald-500"
+              >
+                <MessageCircle className="h-4 w-4" />
+                <span>Tap to Open WhatsApp</span>
+              </a>
+              <button
+                type="button"
+                onClick={() => {
+                  const summary = readyWhatsAppOrder.summaryPayload;
+                  setReadyWhatsAppOrder(null);
+                  if (onProceedToOrder) onProceedToOrder(summary);
+                }}
+                className="min-h-[52px] rounded-full bg-[var(--surface)] px-5 text-xs font-extrabold text-[var(--ink)]"
+              >
+                Track in My Orders
+              </button>
+            </div>
+          </div>
+        ) : pendingUpiOrder ? (
           <div className="mt-5 space-y-4">
             <div className="rounded-[20px] border border-emerald-600/30 bg-emerald-500/10 p-4 text-xs">
               <p className="font-extrabold text-emerald-800 uppercase">
@@ -755,17 +828,19 @@ export default function BundleBuilderModal({
                 >
                   <MessageCircle className="h-4 w-4" />
                   <span>
-                    {!isStoreOpen
-                      ? 'Closed · Opens 10:00 AM'
-                      : deliveryBlockedByZoneOrHour
-                        ? 'Delivery Closed / Share GPS (≤15 km)'
-                        : submitting
-                          ? 'Checking Stock & Price...'
-                          : !user
-                            ? 'Sign in with Google & Continue'
-                            : isCounterMode
-                              ? 'Place Counter Order & Send WhatsApp'
-                              : 'Create Order & Get UPI QR'}
+                    {storeStatus?.orderingPaused
+                      ? `Paused · Call ${resolveStoreMeta(storeSettings).phoneDisplay}`
+                      : !isStoreOpen
+                        ? 'Closed · Opens 10:00 AM'
+                        : deliveryBlockedByZoneOrHour
+                          ? 'Delivery Closed / Share GPS (≤15 km)'
+                          : submitting
+                            ? 'Checking Stock & Price...'
+                            : !user
+                              ? 'Sign in with Google & Continue'
+                              : isCounterMode
+                                ? 'Place Counter Order & Send WhatsApp'
+                                : 'Create Order & Get UPI QR'}
                   </span>
                 </motion.button>
 

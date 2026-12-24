@@ -5,7 +5,7 @@ import { normalizeTableCode, signTableToken } from './_session.js';
 import {
   bumpSessionControl,
   getIstStoreStatus,
-  getStoreSettings,
+  getStoreSettingsStrict,
   getSupabase,
   isOwnerEmail,
   isSupabaseConfigured,
@@ -136,8 +136,30 @@ export default async function handler(req, res) {
 
   if (req.method === 'GET') {
     try {
-      const settings = await getStoreSettings(sb);
-      const status = getIstStoreStatus(settings);
+      const { settings, error: settingsErr } = await getStoreSettingsStrict(sb);
+      if (settingsErr || !settings) {
+        return res.status(503).json({
+          error: 'Could not read bakery database settings. Ordering is paused.',
+          dbUnavailable: true,
+        });
+      }
+
+      // Record counter device check-in heartbeat whenever Owner or Staff polls Admin Console
+      const heartbeatAt = new Date().toISOString();
+      try {
+        await sb
+          .from('bakery_settings')
+          .update({
+            last_counter_heartbeat_at: heartbeatAt,
+            counter_heartbeat_actor: actor.email,
+          })
+          .eq('id', 1);
+      } catch {
+        // Ignore if v6 heartbeat columns have not been added yet
+      }
+
+      const settingsWithHb = { ...settings, last_counter_heartbeat_at: heartbeatAt };
+      const status = getIstStoreStatus(settingsWithHb);
       const liveMenu = await getLiveMenuMap(sb);
       const isOwner = actor.role === 'owner';
 
@@ -330,15 +352,17 @@ export default async function handler(req, res) {
         .map(([name, qty]) => ({ name, qty }));
 
       const visibleSettings = isOwner
-        ? settings
+        ? settingsWithHb
         : {
-            shop_name: settings.shop_name,
-            manual_open_override: settings.manual_open_override,
-            delivery_enabled: settings.delivery_enabled,
+            shop_name: settingsWithHb.shop_name,
+            manual_open_override: settingsWithHb.manual_open_override,
+            delivery_enabled: settingsWithHb.delivery_enabled,
+            last_counter_heartbeat_at: settingsWithHb.last_counter_heartbeat_at,
           };
 
       return res.status(200).json({
         supabaseConfigured: true,
+        lastSyncAt: heartbeatAt,
         role: actor.role,
         actor,
         owner: isOwner ? actor : null,
@@ -385,6 +409,7 @@ export default async function handler(req, res) {
     const isOwner = actor.role === 'owner';
 
     const STAFF_ALLOWED_ACTIONS = new Set([
+      'heartbeat',
       'update_order',
       'verify_upi_payment',
       'record_cash_payment',
@@ -396,6 +421,21 @@ export default async function handler(req, res) {
       return res.status(403).json({
         error: 'Forbidden: Staff accounts can manage orders, payments, and sold-out stock only.',
       });
+    }
+
+    if (action === 'heartbeat') {
+      const heartbeatAt = new Date().toISOString();
+      const { error } = await sb
+        .from('bakery_settings')
+        .update({
+          last_counter_heartbeat_at: heartbeatAt,
+          counter_heartbeat_actor: actor.email,
+        })
+        .eq('id', 1);
+      if (error) {
+        return res.status(503).json({ error: 'Counter heartbeat failed to reach database.' });
+      }
+      return res.status(200).json({ ok: true, heartbeatAt });
     }
 
     if (action === 'update_order') {
@@ -875,6 +915,73 @@ export default async function handler(req, res) {
       return res.status(403).json({ error: 'Forbidden: Only the Owner can perform this action.' });
     }
 
+    if (action === 'export_backup') {
+      const exportedAt = new Date().toISOString();
+      try {
+        const [
+          settingsRes,
+          ordersRes,
+          menuRes,
+          customersRes,
+          feedbackRes,
+          offersRes,
+          staffRes,
+          activityRes,
+          alertsRes,
+        ] = await Promise.all([
+          sb.from('bakery_settings').select('*').eq('id', 1).maybeSingle(),
+          sb.from('orders').select('*').order('created_at', { ascending: false }),
+          sb.from('menu_items').select('*'),
+          sb.from('customers').select('*').order('created_at', { ascending: false }),
+          sb.from('feedback').select('*').order('created_at', { ascending: false }),
+          sb.from('offers').select('*'),
+          sb.from('staff_members').select('*'),
+          sb.from('admin_activity_log').select('*').order('created_at', { ascending: false }),
+          sb.from('owner_alerts').select('*').order('created_at', { ascending: false }),
+        ]);
+
+        try {
+          await sb
+            .from('bakery_settings')
+            .update({ last_backup_exported_at: exportedAt })
+            .eq('id', 1);
+        } catch {
+          // Ignore if v6 column not added yet
+        }
+
+        await logAdminActivity(sb, {
+          actor,
+          actionType: 'export_backup',
+          targetId: 'full_database',
+          oldValues: null,
+          newValues: {
+            exportedAt,
+            ordersCount: (ordersRes.data || []).length,
+            customersCount: (customersRes.data || []).length,
+          },
+          summary: `Downloaded daily JSON backup (${(ordersRes.data || []).length} orders)`,
+        });
+
+        return res.status(200).json({
+          backup: {
+            exportedAt,
+            exportedBy: actor.email,
+            storeSettings: settingsRes.data || null,
+            orders: ordersRes.data || [],
+            menuItems: menuRes.data || [],
+            customers: customersRes.data || [],
+            feedback: feedbackRes.data || [],
+            offers: offersRes.data || [],
+            staffMembers: staffRes.data || [],
+            activityLog: activityRes.data || [],
+            ownerAlerts: alertsRes.data || [],
+          },
+        });
+      } catch {
+        return res.status(500).json({ error: 'Failed to generate daily backup export.' });
+      }
+    }
+
     if (action === 'add_staff') {
       const email = String(body.email || '').trim().toLowerCase().slice(0, 120);
       const name = String(body.name || 'Counter Staff').trim().slice(0, 60) || 'Counter Staff';
@@ -1243,7 +1350,10 @@ export default async function handler(req, res) {
     }
 
     if (action === 'update_settings') {
-      const currentSettings = await getStoreSettings(sb);
+      const { settings: currentSettings, error: settingsReadErr } = await getStoreSettingsStrict(sb);
+      if (settingsReadErr || !currentSettings) {
+        return res.status(503).json({ error: 'Cannot load current store settings from database.' });
+      }
       const patch = { updated_at: new Date().toISOString() };
       const oldDiff = {};
       const newDiff = {};

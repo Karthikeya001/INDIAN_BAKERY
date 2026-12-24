@@ -9,7 +9,7 @@ export const STORE_INFO = {
     'Q23C+9VV, Hyderabad Rd, beside Himalayan Restaurant, Padmavathi Colony, Mahbubnagar, Telangana 509001',
   shortAddress: 'Padmavathi Colony, Hyderabad Rd, Mahbubnagar',
   hoursCounter: '10:00 AM – 12:00 AM (Mon – Sun)',
-  hoursDelivery: '8:00 AM – 9:00 PM (5 km web delivery)',
+  hoursDelivery: '10:00 AM – 9:00 PM (15 km UPI delivery)',
   phoneDisplay: '096666 69169',
   phoneRaw: '919666669169',
   whatsappNumber: '919666669169',

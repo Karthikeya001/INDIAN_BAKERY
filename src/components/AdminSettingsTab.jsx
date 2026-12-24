@@ -5,6 +5,8 @@ import {
   AlertTriangle,
   CheckCircle2,
   Clock,
+  Database,
+  Download,
   ExternalLink,
   IndianRupee,
   MapPin,
@@ -150,6 +152,46 @@ export default function AdminSettingsTab({
   const [noChangesHint, setNoChangesHint] = useState(false);
   const [staffEmail, setStaffEmail] = useState('');
   const [staffName, setStaffName] = useState('');
+  const [exportingBackup, setExportingBackup] = useState(false);
+  const [backupNotice, setBackupNotice] = useState('');
+
+  const handleDownloadBackup = async () => {
+    if (exportingBackup) return;
+    setExportingBackup(true);
+    setBackupNotice('');
+    try {
+      const res = await fetch('/api/admin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ action: 'export_backup' }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.backup) {
+        if (onError) onError(json.error || 'Could not export daily backup.');
+        return;
+      }
+      const dateStr = new Date().toISOString().slice(0, 10);
+      const blob = new Blob([JSON.stringify(json.backup, null, 2)], {
+        type: 'application/json',
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `indian-bakery-backup-${dateStr}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      setBackupNotice(
+        `Downloaded backup (${json.counts?.orders || 0} orders, ${json.counts?.customers || 0} customers).`
+      );
+    } catch {
+      if (onError) onError('Network error downloading backup.');
+    } finally {
+      setExportingBackup(false);
+    }
+  };
 
   const codNum = Number(settingsForm?.codRadiusKm);
   const prepayNum = Number(settingsForm?.prepayRadiusKm);
@@ -817,6 +859,63 @@ export default function AdminSettingsTab({
                 </div>
               ))
           )}
+        </div>
+      </section>
+
+      {/* SECTION 7: DAILY DATA BACKUP & WRITTEN RESTORE STEPS */}
+      <section className="rounded-[24px] bg-white p-5 soft-card-shadow">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div className="flex items-center gap-2">
+              <Database className="h-4 w-4 text-[#A05D29]" />
+              <h3 className="font-display text-xl uppercase text-[#17120F]">
+                7. Daily Backup &amp; Written Restore Guide
+              </h3>
+            </div>
+            <p className="mt-0.5 text-xs text-[#665B54]">
+              Download all orders, customers, menu prices, offers, feedback, and settings in one
+              JSON file every night before closing.
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={exportingBackup}
+            onClick={handleDownloadBackup}
+            className="inline-flex min-h-[42px] items-center gap-2 rounded-full bg-[#17120F] px-4 text-xs font-extrabold text-[#F2B400] shadow disabled:opacity-50"
+          >
+            <Download className="h-4 w-4" />
+            <span>{exportingBackup ? 'Exporting Backup...' : 'Download Daily Backup (.json)'}</span>
+          </button>
+        </div>
+
+        <div className="mt-3 rounded-[16px] bg-[#F6F2EB] p-3.5 text-xs text-[#17120F]">
+          <p className="font-bold">
+            Last server backup export:{' '}
+            {savedSettings?.last_backup_exported_at
+              ? new Date(savedSettings.last_backup_exported_at).toLocaleString('en-IN', {
+                  timeZone: 'Asia/Kolkata',
+                })
+              : 'Not exported yet — download today’s copy now.'}
+          </p>
+          {backupNotice && (
+            <p className="mt-1 font-extrabold text-emerald-700">{backupNotice}</p>
+          )}
+          <ol className="mt-2 list-decimal space-y-1 pl-4 text-[11px] text-[#665B54]">
+            <li>
+              <strong>If a table is wiped or corrupted:</strong> Create a fresh Supabase project
+              and run schema SQL files in order (<code>supabase_schema.sql</code> through{' '}
+              <code>supabase_upgrade_v6.sql</code>).
+            </li>
+            <li>
+              <strong>Restore data:</strong> Import rows from your saved{' '}
+              <code>indian-bakery-backup-YYYY-MM-DD.json</code> using the SQL steps written in{' '}
+              <code>BACKUP_AND_RESTORE.md</code> inside the project root.
+            </li>
+            <li>
+              <strong>Reconnect Vercel:</strong> Set <code>SUPABASE_URL</code> and{' '}
+              <code>SUPABASE_SERVICE_ROLE_KEY</code> in Vercel Project Settings and redeploy.
+            </li>
+          </ol>
         </div>
       </section>
 

@@ -235,7 +235,7 @@ export const DEFAULT_SETTINGS = {
     'Q23C+9VV, Hyderabad Rd, beside Himalayan Restaurant, Padmavathi Colony, Mahbubnagar, Telangana 509001',
   short_address: 'Padmavathi Colony, Hyderabad Rd, Mahbubnagar',
   hours_counter: '10:00 AM – 12:00 AM (Mon – Sun)',
-  hours_delivery: '8:00 AM – 9:00 PM (5 km web delivery)',
+  hours_delivery: '10:00 AM – 9:00 PM (15 km UPI delivery)',
   whatsapp_number: '919666669169',
   phone_display: '096666 69169',
   shop_lat: 16.753488,
@@ -248,12 +248,24 @@ export const DEFAULT_SETTINGS = {
   manual_open_override: 'auto',
   delivery_enabled: true,
   custom_cake_advance_pct: 50,
+  last_counter_heartbeat_at: null,
+  last_backup_exported_at: null,
 };
 
+export async function getStoreSettingsStrict(sb) {
+  if (!sb) {
+    return { settings: null, error: new Error('Database not configured.') };
+  }
+  const { data, error } = await sb.from('bakery_settings').select('*').eq('id', 1).maybeSingle();
+  if (error || !data) {
+    return { settings: null, error: error || new Error('Missing store settings row.') };
+  }
+  return { settings: { ...DEFAULT_SETTINGS, ...data }, error: null };
+}
+
 export async function getStoreSettings(sb) {
-  if (!sb) return { ...DEFAULT_SETTINGS };
-  const { data } = await sb.from('bakery_settings').select('*').eq('id', 1).maybeSingle();
-  return data ? { ...DEFAULT_SETTINGS, ...data } : { ...DEFAULT_SETTINGS };
+  const { settings } = await getStoreSettingsStrict(sb);
+  return settings || { ...DEFAULT_SETTINGS };
 }
 
 export function haversineKm(lat1, lng1, lat2, lng2) {
@@ -372,7 +384,19 @@ export function evaluateZoneRules({
 }
 
 export function getIstStoreStatus(settings, now = new Date()) {
+  if (!settings) {
+    return {
+      isOpen: false,
+      isDeliveryOpen: false,
+      orderingPaused: true,
+      counterOffline: false,
+      manualOverride: 'closed',
+      shortStatus: 'Ordering Paused',
+      statusText: 'Ordering Paused · Call 096666 69169',
+    };
+  }
   const manual = settings?.manual_open_override || 'auto';
+  const phoneDisplay = settings?.phone_display || '096666 69169';
   try {
     const parts = new Intl.DateTimeFormat('en-IN', {
       timeZone: 'Asia/Kolkata',
@@ -386,9 +410,16 @@ export function getIstStoreStatus(settings, now = new Date()) {
     const totalMins = hour * 60 + minute;
 
     const scheduledOpen = totalMins >= 600 && totalMins <= 1439; // 10:00 AM - 12:00 AM
-    const scheduledDelivery = totalMins >= 480 && totalMins <= 1260; // 8:00 AM - 9:00 PM
+    const scheduledDelivery = totalMins >= 600 && totalMins <= 1260; // 10:00 AM - 9:00 PM
 
-    const isOpen = manual === 'open' ? true : manual === 'closed' ? false : scheduledOpen;
+    const wantOpen = manual === 'open' ? true : manual === 'closed' ? false : scheduledOpen;
+    const hbMs = settings?.last_counter_heartbeat_at
+      ? new Date(settings.last_counter_heartbeat_at).getTime()
+      : 0;
+    const counterFresh = Number.isFinite(hbMs) && hbMs > 0 && now.getTime() - hbMs <= 120 * 1000;
+    const counterOffline = wantOpen && !counterFresh;
+
+    const isOpen = wantOpen && !counterOffline;
     const isDeliveryOpen =
       isOpen && Boolean(settings?.delivery_enabled ?? true) && (manual === 'open' || scheduledDelivery);
 
@@ -397,20 +428,32 @@ export function getIstStoreStatus(settings, now = new Date()) {
     if (manual === 'closed') {
       shortStatus = 'Closed by Counter';
       statusText = 'Temporarily Closed by Counter';
+    } else if (counterOffline) {
+      shortStatus = `Call ${phoneDisplay}`;
+      statusText = `Online Ordering Paused (Counter Device Offline) · Call ${phoneDisplay}`;
     } else if (manual === 'open' && !scheduledOpen) {
       shortStatus = 'Open Now (Special)';
       statusText = 'Open Now · Extended Counter Hours';
     }
 
-    return { isOpen, isDeliveryOpen, manualOverride: manual, shortStatus, statusText };
-  } catch {
-    const closed = manual === 'closed';
     return {
-      isOpen: !closed,
-      isDeliveryOpen: !closed && Boolean(settings?.delivery_enabled ?? true),
+      isOpen,
+      isDeliveryOpen,
+      orderingPaused: counterOffline,
+      counterOffline,
       manualOverride: manual,
-      shortStatus: closed ? 'Closed by Counter' : 'Open till 12 AM',
-      statusText: closed ? 'Temporarily Closed by Counter' : 'Open Daily · 10:00 AM – 12:00 AM',
+      shortStatus,
+      statusText,
+    };
+  } catch {
+    return {
+      isOpen: false,
+      isDeliveryOpen: false,
+      orderingPaused: true,
+      counterOffline: false,
+      manualOverride: 'closed',
+      shortStatus: 'Ordering Paused',
+      statusText: `Ordering Paused · Call ${phoneDisplay}`,
     };
   }
 }

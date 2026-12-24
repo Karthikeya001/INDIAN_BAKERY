@@ -1,23 +1,30 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion, useScroll } from 'framer-motion';
 import {
+  AlertTriangle,
   ArrowRight,
   Award,
   Check,
   Clock,
+  Copy,
   DoorOpen,
+  ExternalLink,
   Home,
   LayoutGrid,
   MapPin,
   MessageCircle,
   PackageCheck,
   Palette,
+  Phone,
   Plus,
   Search,
   ShoppingBag,
   Sparkles,
+  X,
 } from 'lucide-react';
 import { CATEGORIES, PRODUCTS, REAL_COMBOS, STORE_INFO } from './data/bakeryData';
+import { detectInAppBrowserName } from './utils/browserEnv';
+import { loadPendingOrderAttempt } from './utils/checkoutStorage';
 import { EASE_OUT, PRESS_TAP } from './utils/motion';
 import { getStoreOpenStatus } from './utils/hours';
 import { reconcileSavedCart } from './utils/cartSync';
@@ -129,9 +136,12 @@ export default function App() {
   const [activeNav, setActiveNav] = useState('home');
 
   const [selectedProduct, setSelectedProduct] = useState(null);
-  const [bundleOpen, setBundleOpen] = useState(false);
+  const [bundleOpen, setBundleOpen] = useState(() => Boolean(loadPendingOrderAttempt('tray')));
   const [orderModalOpen, setOrderModalOpen] = useState(false);
   const [fullMenuOpen, setFullMenuOpen] = useState(false);
+  const [readyWhatsAppUrl, setReadyWhatsAppUrl] = useState('');
+  const [copiedInAppUrl, setCopiedInAppUrl] = useState(false);
+  const inAppBrowserName = useMemo(() => detectInAppBrowserName(), []);
 
   const [cart, setCart] = useState(() => {
     try {
@@ -199,24 +209,31 @@ export default function App() {
       const url = getUrl(user);
       if (url) {
         trackEvent('whatsapp_open');
-        window.open(url, '_blank', 'noopener,noreferrer');
+        // Surface a real tapped link or open synchronously inside direct click handler
+        setReadyWhatsAppUrl(url);
       }
     },
     [user, trackEvent]
   );
 
-  const handleGateSignedIn = useCallback((verifiedUser) => {
-    setUser(verifiedUser);
-    setSignInGateOpen(false);
-    const pending = pendingWhatsAppRef.current;
-    pendingWhatsAppRef.current = null;
-    if (pending) {
-      const url = pending(verifiedUser);
-      if (url) {
-        window.open(url, '_blank', 'noopener,noreferrer');
+  const handleGateSignedIn = useCallback(
+    (verifiedUser) => {
+      setUser(verifiedUser);
+      setSignInGateOpen(false);
+      const pending = pendingWhatsAppRef.current;
+      pendingWhatsAppRef.current = null;
+      if (pending) {
+        const url = pending(verifiedUser);
+        if (url) {
+          trackEvent('whatsapp_open');
+          // Never auto-call window.open after async sign-in (iPhone Safari blocks it);
+          // show an explicit tap button instead.
+          setReadyWhatsAppUrl(url);
+        }
       }
-    }
-  }, []);
+    },
+    [trackEvent]
+  );
 
   // Restore server-verified HttpOnly session on load (never trusts localStorage)
   useEffect(() => {
@@ -243,7 +260,30 @@ export default function App() {
 
   const refreshLiveStore = useCallback(() => {
     fetch('/api/store', { cache: 'no-store' })
-      .then((res) => (res.ok ? res.json() : null))
+      .then(async (res) => {
+        const ct = res.headers.get('content-type') || '';
+        const isJson = ct.includes('application/json');
+        const data = isJson ? await res.json().catch(() => null) : null;
+        if (!res.ok) {
+          // 503 or explicit DB outage must pause ordering (never fall back to open/defaults)
+          if (res.status >= 500 || data?.dbUnavailable) {
+            setStoreStatus({
+              isOpen: false,
+              isDeliveryOpen: false,
+              orderingPaused: true,
+              dbUnavailable: true,
+              counterOffline: false,
+              pauseReason: 'db_unavailable',
+              shortStatus: 'Ordering Paused',
+              statusText:
+                data?.error ||
+                `Ordering temporarily paused. Call ${resolveStoreMeta(storeSettingsRef.current).phoneDisplay}.`,
+            });
+          }
+          return null;
+        }
+        return data;
+      })
       .then((data) => {
         if (!data) return;
         if (data.settings) setStoreSettings(data.settings);
@@ -253,6 +293,10 @@ export default function App() {
             ...fallback,
             isOpen: Boolean(data.status.isOpen),
             isDeliveryOpen: Boolean(data.status.isDeliveryOpen),
+            orderingPaused: Boolean(data.status.orderingPaused),
+            dbUnavailable: Boolean(data.status.dbUnavailable),
+            counterOffline: Boolean(data.status.counterOffline),
+            pauseReason: data.status.pauseReason || '',
             manualOverride: data.status.manualOverride || fallback.manualOverride,
             shortStatus: data.status.shortStatus || fallback.shortStatus,
             statusText: data.status.statusText || fallback.statusText,
@@ -264,7 +308,17 @@ export default function App() {
         if (data.realOrderCounts) setRealOrderCounts(data.realOrderCounts);
       })
       .catch(() => {
-        // Offline / static Vite fallback
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+          setStoreStatus((prev) => ({
+            ...prev,
+            isOpen: false,
+            isDeliveryOpen: false,
+            orderingPaused: true,
+            pauseReason: 'offline',
+            shortStatus: 'You Are Offline',
+            statusText: 'Connection lost. Reconnect to place an order.',
+          }));
+        }
       });
   }, []);
 
@@ -826,6 +880,68 @@ export default function App() {
 
       {/* Main Content */}
       <main id="hero-top">
+        {/* In-App Browser Guidance Banner (Instagram / WhatsApp) */}
+        {inAppBrowserName && (
+          <div className="mx-auto max-w-[1200px] px-4 pt-3">
+            <div
+              role="region"
+              aria-label="Open in external browser"
+              className="flex flex-wrap items-center justify-between gap-2.5 rounded-[18px] border border-amber-500/45 bg-amber-50 px-4 py-2.5 text-xs text-amber-950 shadow-sm"
+            >
+              <div className="flex min-w-0 items-center gap-2">
+                <ExternalLink className="h-4 w-4 shrink-0 text-amber-700" />
+                <span>
+                  Viewing inside <strong>{inAppBrowserName}</strong>. Open in{' '}
+                  <strong>Chrome or Safari</strong> before Google Sign-In.
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(window.location.href);
+                    setCopiedInAppUrl(true);
+                    setTimeout(() => setCopiedInAppUrl(false), 2000);
+                  } catch {
+                    // ignore clipboard errors
+                  }
+                }}
+                className="inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-full bg-amber-900 px-3 text-[11px] font-bold text-white"
+              >
+                {copiedInAppUrl ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                <span>{copiedInAppUrl ? 'Copied!' : 'Copy Link'}</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Fail-Safe Ordering Paused Banner (DB Outage or Counter Device Offline) */}
+        {storeStatus.orderingPaused && (
+          <div className="mx-auto max-w-[1200px] px-4 pt-3">
+            <div
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-[20px] border-2 border-red-500 bg-red-50 px-4 py-3 text-xs text-red-950 shadow-md"
+            >
+              <div className="flex min-w-0 items-start gap-2.5">
+                <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-red-600" />
+                <div>
+                  <p className="font-extrabold uppercase text-red-800">
+                    Online Ordering Temporarily Paused
+                  </p>
+                  <p className="mt-0.5 text-red-900">{storeStatus.statusText}</p>
+                </div>
+              </div>
+              <a
+                href={storeMeta.telHref}
+                className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-full bg-red-600 px-4 text-xs font-extrabold text-white shadow"
+              >
+                <Phone className="h-3.5 w-3.5" />
+                <span>Call {storeMeta.phoneDisplay}</span>
+              </a>
+            </div>
+          </div>
+        )}
+
         {/* Live Owner-Scheduled Promotional Banners */}
         {activeOffers.banners?.length > 0 && (
           <div className="mx-auto max-w-[1200px] px-4 pt-3">
@@ -1309,7 +1425,7 @@ export default function App() {
               <span>{storeMeta.shopAddress}</span>
             </p>
             <p>
-              Counter: {storeMeta.hoursCounter} · Web 5 km Delivery: {storeMeta.hoursDelivery}
+              Counter: {storeMeta.hoursCounter} · Web Delivery: {storeMeta.hoursDelivery}
             </p>
             <p className="font-medium text-[var(--ink-muted)]">
               {storeMeta.fssaiNumber}
@@ -1435,6 +1551,50 @@ export default function App() {
               <span>Open Tray</span>
               <ArrowRight className="h-3.5 w-3.5" />
             </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Tap-to-Open WhatsApp Ready Card (iPhone Safari safe direct link) */}
+      <AnimatePresence>
+        {readyWhatsAppUrl && (
+          <motion.div
+            initial={{ opacity: 0, y: 24 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 24 }}
+            className="fixed right-4 bottom-20 left-4 z-50 mx-auto flex max-w-md items-center justify-between gap-3 rounded-[22px] bg-[#17120F] p-3.5 text-white shadow-2xl ring-2 ring-emerald-500 sm:bottom-6"
+          >
+            <div className="flex min-w-0 items-center gap-2.5">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-white">
+                <MessageCircle className="h-5 w-5" />
+              </span>
+              <div className="min-w-0">
+                <p className="text-xs font-extrabold text-emerald-400">WhatsApp Ready</p>
+                <p className="truncate text-[11px] text-white/80">
+                  Tap the green button to open WhatsApp cleanly
+                </p>
+              </div>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              <a
+                href={readyWhatsAppUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => setReadyWhatsAppUrl('')}
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-emerald-600 px-4 text-xs font-extrabold text-white"
+              >
+                <span>Open WhatsApp</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </a>
+              <button
+                type="button"
+                aria-label="Dismiss WhatsApp prompt"
+                onClick={() => setReadyWhatsAppUrl('')}
+                className="flex h-9 w-9 items-center justify-center rounded-full bg-white/12 text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
           </motion.div>
         )}
       </AnimatePresence>

@@ -1,9 +1,10 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
   ArrowRight,
   Cake,
   Check,
+  CheckCircle2,
   ListFilter,
   MessageCircle,
   Phone,
@@ -14,6 +15,14 @@ import {
   X,
 } from 'lucide-react';
 import { FULL_MENU_DIRECTORY, STORE_INFO } from '../data/bakeryData';
+import {
+  clearCheckoutDraft,
+  clearPendingOrderAttempt,
+  loadCheckoutDraft,
+  loadPendingOrderAttempt,
+  saveCheckoutDraft,
+  savePendingOrderAttempt,
+} from '../utils/checkoutStorage';
 import { EASE_OUT, PRESS_TAP, SPRING_POP } from '../utils/motion';
 import { buildWhatsAppOrderMessage, getIstTodayDateString } from '../utils/orderMessages';
 import { resolveStoreMeta } from '../utils/storeDisplay';
@@ -51,24 +60,38 @@ export default function CustomMenuModal({
   onClose,
 }) {
   const prefersReduced = useReducedMotion();
-  const [activeTab, setActiveTab] = useState('menu'); // 'menu' | 'custom'
+  const initialCakeDraft = useMemo(() => loadCheckoutDraft('custom_cake') || {}, []);
+  const initialPendingCake = useMemo(() => loadPendingOrderAttempt('custom_cake'), []);
+
+  const [activeTab, setActiveTab] = useState(initialPendingCake?.order ? 'custom' : 'menu'); // 'menu' | 'custom'
   const [selectedGroup, setSelectedGroup] = useState('All');
   const [dietFilter, setDietFilter] = useState('all'); // 'all' | 'veg' | 'nonveg'
   const [query, setQuery] = useState('');
   const [justAddedId, setJustAddedId] = useState(null);
 
-  // Custom Cake Studio state
-  const [occasion, setOccasion] = useState('Birthday');
-  const [weightIdx, setWeightIdx] = useState(1);
-  const [dietary, setDietary] = useState('100% Eggless');
-  const [cakeFlavor, setCakeFlavor] = useState('Chocolate Pista Kunafa');
-  const [customMsg, setCustomMsg] = useState('');
-  const [pickupDate, setPickupDate] = useState(() => getIstTodayDateString());
-  const [pickupSlot, setPickupSlot] = useState('Evening (5 PM – 8 PM)');
-  const [customerPhone, setCustomerPhone] = useState('');
-  const [pendingCakeOrder, setPendingCakeOrder] = useState(null);
-  const [serverPaymentQr, setServerPaymentQr] = useState(null);
-  const [upiUtr, setUpiUtr] = useState('');
+  // Custom Cake Studio state (persisted across reloads / UPI app switches)
+  const [occasion, setOccasion] = useState(initialCakeDraft.occasion || 'Birthday');
+  const [weightIdx, setWeightIdx] = useState(
+    Number.isInteger(initialCakeDraft.weightIdx) ? initialCakeDraft.weightIdx : 1
+  );
+  const [dietary, setDietary] = useState(initialCakeDraft.dietary || '100% Eggless');
+  const [cakeFlavor, setCakeFlavor] = useState(
+    initialCakeDraft.cakeFlavor || 'Chocolate Pista Kunafa'
+  );
+  const [customMsg, setCustomMsg] = useState(initialCakeDraft.customMsg || '');
+  const [pickupDate, setPickupDate] = useState(
+    () => initialCakeDraft.pickupDate || getIstTodayDateString()
+  );
+  const [pickupSlot, setPickupSlot] = useState(
+    initialCakeDraft.pickupSlot || 'Evening (5 PM – 8 PM)'
+  );
+  const [customerPhone, setCustomerPhone] = useState(initialCakeDraft.customerPhone || '');
+  const [pendingCakeOrder, setPendingCakeOrder] = useState(() => initialPendingCake?.order || null);
+  const [serverPaymentQr, setServerPaymentQr] = useState(
+    () => initialPendingCake?.paymentQr || null
+  );
+  const [upiUtr, setUpiUtr] = useState(() => initialPendingCake?.upiUtr || '');
+  const [readyCakeWhatsApp, setReadyCakeWhatsApp] = useState(null);
   const [cakeIdempotencyKey, setCakeIdempotencyKey] = useState(() =>
     typeof crypto !== 'undefined' && crypto.randomUUID
       ? crypto.randomUUID()
@@ -76,6 +99,31 @@ export default function CustomMenuModal({
   );
   const [cakeError, setCakeError] = useState('');
   const [cakeSubmitting, setCakeSubmitting] = useState(false);
+
+  useEffect(() => {
+    saveCheckoutDraft('custom_cake', {
+      occasion,
+      weightIdx,
+      dietary,
+      cakeFlavor,
+      customMsg,
+      pickupDate,
+      pickupSlot,
+      customerPhone,
+    });
+  }, [occasion, weightIdx, dietary, cakeFlavor, customMsg, pickupDate, pickupSlot, customerPhone]);
+
+  useEffect(() => {
+    if (pendingCakeOrder) {
+      savePendingOrderAttempt('custom_cake', {
+        order: pendingCakeOrder,
+        paymentQr: serverPaymentQr,
+        upiUtr,
+      });
+    } else {
+      clearPendingOrderAttempt('custom_cake');
+    }
+  }, [pendingCakeOrder, serverPaymentQr, upiUtr]);
 
   const selectedWeight = WEIGHTS[weightIdx] || WEIGHTS[1];
   const advancePct = Number(storeSettings?.customCakeAdvancePct ?? 50);
@@ -266,19 +314,17 @@ export default function CustomMenuModal({
         customerPhone: data.order.customer_phone,
       })}\n\n_(Sending cake design / reference photo right here!)_`;
       const meta = resolveStoreMeta(storeSettings);
-      window.open(
-        `https://wa.me/${meta.whatsappNumber}?text=${encodeURIComponent(waText)}`,
-        '_blank',
-        'noopener,noreferrer'
-      );
+      const waUrl = `https://wa.me/${meta.whatsappNumber}?text=${encodeURIComponent(waText)}`;
+      clearPendingOrderAttempt('custom_cake');
+      clearCheckoutDraft('custom_cake');
       setPendingCakeOrder(null);
       setServerPaymentQr(null);
+      setReadyCakeWhatsApp({ order: data.order, waUrl });
       setCakeIdempotencyKey(
         typeof crypto !== 'undefined' && crypto.randomUUID
           ? crypto.randomUUID()
           : `cake-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
       );
-      onClose();
     } catch {
       setCakeError('Network error submitting custom cake UTR.');
     } finally {
@@ -771,44 +817,77 @@ export default function CustomMenuModal({
                 )}
 
                 {/* Send Custom Cake Inquiry Actions */}
-                <div className="flex flex-col gap-2.5 pt-1 sm:flex-row">
-                  {pendingCakeOrder ? (
-                    <button
-                      disabled={cakeSubmitting}
-                      onClick={handleSubmitCakeUtr}
-                      className="flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-full bg-emerald-600 px-5 text-xs font-bold text-white shadow-lg hover:bg-emerald-500 disabled:opacity-50"
+                {readyCakeWhatsApp ? (
+                  <div className="space-y-3 rounded-[20px] border border-emerald-600/35 bg-emerald-500/12 p-4 text-xs">
+                    <p className="flex items-center gap-2 font-extrabold text-emerald-900">
+                      <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                      <span>Cake Booking {readyCakeWhatsApp.order.id} UTR Saved!</span>
+                    </p>
+                    <p className="text-[var(--ink-muted)]">
+                      Tap below to open WhatsApp directly and share your cake reference photo.
+                    </p>
+                    <div className="flex flex-col gap-2 sm:flex-row">
+                      <a
+                        href={readyCakeWhatsApp.waUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-full bg-emerald-600 px-5 text-xs font-extrabold text-white shadow-lg"
+                      >
+                        <MessageCircle className="h-4 w-4" />
+                        <span>Tap to Send Photo on WhatsApp</span>
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setReadyCakeWhatsApp(null);
+                          onClose();
+                        }}
+                        className="min-h-[48px] rounded-full bg-white px-4 text-xs font-bold text-[#17120F]"
+                      >
+                        Done
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-2.5 pt-1 sm:flex-row">
+                    {pendingCakeOrder ? (
+                      <button
+                        disabled={cakeSubmitting}
+                        onClick={handleSubmitCakeUtr}
+                        className="flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-full bg-emerald-600 px-5 text-xs font-bold text-white shadow-lg hover:bg-emerald-500 disabled:opacity-50"
+                      >
+                        <MessageCircle className="h-4 w-4" />
+                        <span>
+                          {cakeSubmitting
+                            ? 'Submitting UTR...'
+                            : 'Submit UTR & Get WhatsApp Link'}
+                        </span>
+                      </button>
+                    ) : (
+                      <button
+                        disabled={cakeSubmitting}
+                        onClick={handleCreateCustomCakeOrder}
+                        className="flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-full bg-emerald-600 px-5 text-xs font-bold text-white shadow-lg hover:bg-emerald-500 disabled:opacity-50"
+                      >
+                        <MessageCircle className="h-4 w-4" />
+                        <span>
+                          {cakeSubmitting
+                            ? 'Checking Schedule & Price...'
+                            : user
+                              ? `Create Cake Request & Get ₹${advanceDue} UPI QR`
+                              : 'Sign in with Google & Book Custom Cake'}
+                        </span>
+                      </button>
+                    )}
+                    <a
+                      href={resolveStoreMeta(storeSettings).telHref}
+                      className="flex min-h-[48px] items-center justify-center gap-2 rounded-full bg-[var(--card)] px-5 text-xs font-bold text-[var(--ink)] soft-card-shadow"
                     >
-                      <MessageCircle className="h-4 w-4" />
-                      <span>
-                        {cakeSubmitting
-                          ? 'Submitting UTR...'
-                          : 'Submit UTR & Send Cake Photo on WhatsApp'}
-                      </span>
-                    </button>
-                  ) : (
-                    <button
-                      disabled={cakeSubmitting}
-                      onClick={handleCreateCustomCakeOrder}
-                      className="flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-full bg-emerald-600 px-5 text-xs font-bold text-white shadow-lg hover:bg-emerald-500 disabled:opacity-50"
-                    >
-                      <MessageCircle className="h-4 w-4" />
-                      <span>
-                        {cakeSubmitting
-                          ? 'Checking Schedule & Price...'
-                          : user
-                            ? `Create Cake Request & Get ₹${advanceDue} UPI QR`
-                            : 'Sign in with Google & Book Custom Cake'}
-                      </span>
-                    </button>
-                  )}
-                  <a
-                    href={resolveStoreMeta(storeSettings).telHref}
-                    className="flex min-h-[48px] items-center justify-center gap-2 rounded-full bg-[var(--card)] px-5 text-xs font-bold text-[var(--ink)] soft-card-shadow"
-                  >
-                    <Phone className="h-4 w-4" />
-                    <span>Call {resolveStoreMeta(storeSettings).phoneDisplay}</span>
-                  </a>
-                </div>
+                      <Phone className="h-4 w-4" />
+                      <span>Call {resolveStoreMeta(storeSettings).phoneDisplay}</span>
+                    </a>
+                  </div>
+                )}
               </motion.div>
             )}
           </AnimatePresence>

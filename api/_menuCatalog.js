@@ -116,10 +116,12 @@ export async function getLiveMenuMap(sb) {
     merged.set(id, { ...item, sizes: item.sizes.map((s) => ({ ...s })) });
   }
 
-  if (!sb) return merged;
+  if (!sb) throw new Error('Database is not connected.');
 
   const { data: rows, error } = await sb.from('menu_items').select('*');
-  if (error) return merged;
+  if (error) {
+    throw new Error('Could not load live menu catalog from database.');
+  }
 
   if (!rows || rows.length === 0) {
     const seedRows = Array.from(CANONICAL_CATALOG.values()).map((it) => ({

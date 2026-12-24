@@ -10,7 +10,7 @@ import { verifyTableToken } from './_session.js';
 import {
   evaluateZoneRules,
   getIstStoreStatus,
-  getStoreSettings,
+  getStoreSettingsStrict,
   getSupabase,
   requireAuthenticatedCustomer,
 } from './_supabase.js';
@@ -253,9 +253,21 @@ export default async function handler(req, res) {
       return res.status(400).json({ error: 'Please enter a complete Mahbubnagar delivery address.' });
     }
 
-    const settings = await getStoreSettings(sb);
+    const { settings, error: settingsErr } = await getStoreSettingsStrict(sb);
+    if (settingsErr || !settings) {
+      return res.status(503).json({
+        error: 'Ordering is temporarily paused while the counter database reconnects. Please call +91 96666 69169.',
+      });
+    }
     const storeStatus = getIstStoreStatus(settings);
 
+    if (storeStatus.counterOffline) {
+      return res.status(503).json({
+        error: `Online ordering is paused because the counter device has not checked in. Please call ${
+          settings.phone_display || '096666 69169'
+        }.`,
+      });
+    }
     if (!storeStatus.isOpen && orderMode !== 'Custom Cake') {
       return res.status(400).json({
         error: 'Store counter is currently closed (10:00 AM – 12:00 AM). You can schedule a Custom Cake pre-order.',
@@ -263,7 +275,7 @@ export default async function handler(req, res) {
     }
     if (orderMode === '5km Delivery' && !storeStatus.isDeliveryOpen) {
       return res.status(400).json({
-        error: '5 km web delivery runs 8:00 AM – 9:00 PM. Counter Pickup & Dine-In remain open until 12:00 AM.',
+        error: 'Web delivery runs 10:00 AM – 9:00 PM. Counter Pickup & Dine-In remain open until 12:00 AM.',
       });
     }
 
@@ -355,7 +367,14 @@ export default async function handler(req, res) {
         },
       ];
     } else {
-      const liveMenu = await getLiveMenuMap(sb);
+      let liveMenu;
+      try {
+        liveMenu = await getLiveMenuMap(sb);
+      } catch {
+        return res.status(503).json({
+          error: 'Ordering paused while the live menu reconnects. Please call +91 96666 69169.',
+        });
+      }
       const resolved = resolveServerCartItems(body.items, liveMenu);
       if (resolved.error) {
         return res.status(400).json({ error: resolved.error });

@@ -1,8 +1,20 @@
 /**
  * Checks whether INDIAN BAKERY is currently open in Mahbubnagar (IST / Asia/Kolkata).
- * Respects live owner overrides (`manualOpenOverride`, `deliveryEnabled`) when provided.
+ * Fails closed if server status reports ordering paused / offline.
  */
 export function getStoreOpenStatus(now = new Date(), settings = null) {
+  if (settings === null) {
+    return {
+      isOpen: false,
+      isDeliveryOpen: false,
+      orderingPaused: true,
+      counterOffline: false,
+      manualOverride: 'closed',
+      statusText: 'Checking counter status...',
+      shortStatus: 'Connecting...',
+    };
+  }
+
   const manual = settings?.manualOpenOverride || 'auto';
   const deliveryFlag = settings?.deliveryEnabled !== false;
   try {
@@ -17,9 +29,9 @@ export function getStoreOpenStatus(now = new Date(), settings = null) {
     const minute = Number(parts.find((p) => p.type === 'minute')?.value ?? 0);
     const totalMins = hour * 60 + minute;
 
-    // 10:00 AM (600) through 11:59 PM (1439)
+    // 10:00 AM (600) through 11:59 PM (1439); delivery 10:00 AM (600) through 9:00 PM (1260)
     const scheduledOpen = totalMins >= 600 && totalMins <= 1439;
-    const scheduledDelivery = totalMins >= 480 && totalMins <= 1260; // 8 AM - 9 PM web delivery
+    const scheduledDelivery = totalMins >= 600 && totalMins <= 1260;
 
     const isOpen = manual === 'open' ? true : manual === 'closed' ? false : scheduledOpen;
     const isDeliveryOpen = isOpen && deliveryFlag && (manual === 'open' || scheduledDelivery);
@@ -37,18 +49,21 @@ export function getStoreOpenStatus(now = new Date(), settings = null) {
     return {
       isOpen,
       isDeliveryOpen,
+      orderingPaused: false,
+      counterOffline: false,
       manualOverride: manual,
       statusText,
       shortStatus,
     };
   } catch {
-    const closed = manual === 'closed';
     return {
-      isOpen: !closed,
-      isDeliveryOpen: !closed && deliveryFlag,
-      manualOverride: manual,
-      statusText: closed ? 'Temporarily Closed by Counter' : 'Open Daily · 10:00 AM – 12:00 AM',
-      shortStatus: closed ? 'Closed by Counter' : 'Open till 12 AM',
+      isOpen: false,
+      isDeliveryOpen: false,
+      orderingPaused: true,
+      counterOffline: false,
+      manualOverride: 'closed',
+      statusText: 'Ordering Paused · Call Counter',
+      shortStatus: 'Ordering Paused',
     };
   }
 }

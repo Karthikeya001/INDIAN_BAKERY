@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { motion, useReducedMotion } from 'framer-motion';
-import { CheckCircle2, Lock, MessageCircle, X } from 'lucide-react';
+import { Check, CheckCircle2, Copy, ExternalLink, Lock, MessageCircle, X } from 'lucide-react';
+import { detectInAppBrowserName } from '../utils/browserEnv';
 import { EASE_OUT, PRESS_TAP } from '../utils/motion';
 
 const GOOGLE_CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID || '';
@@ -15,6 +16,18 @@ export default function SignInGateModal({ onClose, onSignedIn }) {
   const btnContainerRef = useRef(null);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [copiedLink, setCopiedLink] = useState(false);
+  const inAppBrowser = detectInAppBrowserName();
+
+  const handleCopyUrl = async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      setCopiedLink(true);
+      setTimeout(() => setCopiedLink(false), 2000);
+    } catch {
+      // Ignore clipboard failures
+    }
+  };
 
   useEffect(() => {
     if (!GOOGLE_CLIENT_ID) {
@@ -148,6 +161,31 @@ export default function SignInGateModal({ onClose, onSignedIn }) {
         </div>
 
         <div className="mt-5 flex flex-col items-center gap-3">
+          {inAppBrowser && (
+            <div
+              role="alert"
+              className="w-full rounded-[16px] border border-amber-500/45 bg-amber-500/12 p-3.5 text-left text-xs text-amber-950"
+            >
+              <p className="flex items-center gap-1.5 font-extrabold text-amber-900">
+                <ExternalLink className="h-4 w-4 shrink-0" />
+                <span>Open in Chrome or Safari first</span>
+              </p>
+              <p className="mt-1 leading-relaxed">
+                Google Sign-In often blocks {inAppBrowser}&apos;s built-in browser. Tap{' '}
+                <strong>⋮</strong> or <strong>Share → Open in Chrome / Safari</strong>, then sign
+                in.
+              </p>
+              <button
+                type="button"
+                onClick={handleCopyUrl}
+                className="mt-2.5 inline-flex min-h-[34px] items-center gap-1.5 rounded-full bg-amber-900 px-3 text-[11px] font-bold text-white"
+              >
+                {copiedLink ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                <span>{copiedLink ? 'Link Copied!' : 'Copy Site Link'}</span>
+              </button>
+            </div>
+          )}
+
           <div
             ref={btnContainerRef}
             className={`flex min-h-[44px] items-center justify-center ${
