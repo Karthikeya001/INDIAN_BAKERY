@@ -2,6 +2,8 @@ import crypto from 'node:crypto';
 import {
   CUSTOM_CAKE_SLOTS,
   CUSTOM_CAKE_WEIGHTS,
+  MAX_ORDER_SUBTOTAL,
+  MAX_TOTAL_QUANTITY,
   getLiveMenuMap,
   resolveServerCartItems,
 } from './_menuCatalog.js';
@@ -182,8 +184,15 @@ export default async function handler(req, res) {
       if (existing.payment_method !== 'UPI_UTR') {
         return res.status(400).json({ error: 'This counter order does not require UPI UTR.' });
       }
-      if (existing.payment_status === 'paid') {
+      if (existing.payment_status === 'paid' || existing.payment_status === 'refund_due') {
         return res.status(400).json({ error: 'This order is already verified as paid.' });
+      }
+
+      const curUtrCount = Number(existing.utr_submit_count || 0);
+      if (curUtrCount >= 2) {
+        return res.status(429).json({
+          error: 'UTR submission limit reached (max 2 attempts per order). Please call +91 96666 69169.',
+        });
       }
 
       const { data: dupUtr, error: dupErr } = await sb
@@ -228,6 +237,7 @@ export default async function handler(req, res) {
 
       const patchPayload = {
         upi_utr: cleanUtr,
+        utr_submit_count: curUtrCount + 1,
         payment_status: 'pending_upi_verification',
         updated_at: new Date().toISOString(),
       };
@@ -240,8 +250,13 @@ export default async function handler(req, res) {
         .update(patchPayload)
         .eq('id', orderId)
         .eq('customer_sub', user.sub)
+        .eq('utr_submit_count', curUtrCount)
         .select()
         .single();
+
+      if (updErr?.code === 'PGRST116') {
+        return res.status(409).json({ error: 'UTR update conflict — please refresh and check.' });
+      }
 
       if (updErr) {
         if (updErr.code === '23505') {
@@ -447,6 +462,18 @@ export default async function handler(req, res) {
       isEgglessOrder = resolved.hasEggless || /eggless/i.test(notes);
     }
 
+    if (subtotal <= 0 || subtotal > MAX_ORDER_SUBTOTAL) {
+      return res.status(400).json({
+        error: `Online orders are capped at ₹${MAX_ORDER_SUBTOTAL}. Please call +91 96666 69169 for bulk orders.`,
+      });
+    }
+    const totalUnits = verifiedItems.reduce((sum, it) => sum + Number(it.qty || 1), 0);
+    if (totalUnits > MAX_TOTAL_QUANTITY) {
+      return res.status(400).json({
+        error: `Online orders are capped at ${MAX_TOTAL_QUANTITY} total items. Please call +91 96666 69169.`,
+      });
+    }
+
     const advancePct = Number(settings.custom_cake_advance_pct || 50);
     const advanceDue =
       orderMode === 'Custom Cake'
@@ -513,6 +540,16 @@ export default async function handler(req, res) {
       return res.status(500).json({ error: 'Could not generate a unique order ID. Please retry.' });
     }
 
+    if (rpcResult.status === 'value_cap_exceeded' || rpcResult.status === 'quantity_cap_exceeded') {
+      return res.status(400).json({
+        error: 'Order exceeds maximum online quantity (40 units) or amount (₹15,000). Call +91 96666 69169.',
+      });
+    }
+    if (rpcResult.status === 'phone_unpaid_limit') {
+      return res.status(429).json({
+        error: 'This mobile number already has 2 unpaid orders waiting. Please pay first or call +91 96666 69169.',
+      });
+    }
     if (rpcResult.status === 'rate_limited') {
       return res.status(429).json({
         error: 'Too many orders placed in a short time. Please call +91 96666 69169 for bulk help.',

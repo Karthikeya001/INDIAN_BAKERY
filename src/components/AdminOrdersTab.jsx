@@ -593,13 +593,18 @@ export default function AdminOrdersTab({
     const reasonText = rejectReason.trim() || 'Counter declined this order.';
     setRejectTarget(null);
     await onRunAction(
-      {
-        action: 'update_order',
-        orderId: ord.id,
-        orderStatus: 'cancelled',
-        paymentStatus: mode === 'upi' ? 'rejected' : undefined,
-        rejectReason: reasonText,
-      },
+      mode === 'upi'
+        ? {
+            action: 'reject_upi_payment',
+            orderId: ord.id,
+            rejectReason: reasonText,
+          }
+        : {
+            action: 'update_order',
+            orderId: ord.id,
+            orderStatus: 'cancelled',
+            rejectReason: reasonText,
+          },
       `Rejected ${ord.id}`,
       null,
       ord.id

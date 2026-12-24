@@ -33,7 +33,6 @@ import AdminAnalyticsTab from './AdminAnalyticsTab';
 import AdminSettingsTab from './AdminSettingsTab';
 import AdminActivityDrawer from './AdminActivityDrawer';
 import AdminPhonePreview from './AdminPhonePreview';
-import { startBackgroundHeartbeatTimer } from '../utils/backgroundHeartbeat';
 import { EASE_OUT } from '../utils/motion';
 import { playOrderChime } from '../utils/sound';
 
@@ -227,43 +226,13 @@ export default function AdminDashboard({
       return;
     }
     fetchSnapshot();
-    const sendHeartbeat = async () => {
-      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
-      try {
-        const hbRes = await fetch('/api/admin', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          credentials: 'include',
-          body: JSON.stringify({ action: 'heartbeat' }),
-        });
-        if (!hbRes.ok) {
-          setIsOffline(true);
-          setOfflineReason(`Counter check-in failed (${hbRes.status})`);
-        } else {
-          setIsOffline(false);
-          setOfflineReason('');
-          setLastSyncAt(new Date().toISOString());
-        }
-      } catch {
-        setIsOffline(true);
-        setOfflineReason('Counter device offline — check Wi-Fi.');
-      }
-    };
     const pollId = setInterval(() => {
       if (document.visibilityState === 'visible') {
         fetchSnapshot({ silent: true });
       }
     }, 15000);
-    sendHeartbeat();
-    const stopHbTimer = startBackgroundHeartbeatTimer(sendHeartbeat, 25000);
-    const onVisHb = () => {
-      if (document.visibilityState === 'visible') sendHeartbeat();
-    };
-    document.addEventListener('visibilitychange', onVisHb);
     return () => {
       clearInterval(pollId);
-      stopHbTimer();
-      document.removeEventListener('visibilitychange', onVisHb);
     };
   }, [hasAdminAccess]);
 

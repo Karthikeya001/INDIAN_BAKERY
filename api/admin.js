@@ -150,22 +150,7 @@ export default async function handler(req, res) {
         });
       }
 
-      // Record counter device check-in heartbeat whenever Owner or Staff polls Admin Console
-      const heartbeatAt = new Date().toISOString();
-      try {
-        await sb
-          .from('bakery_settings')
-          .update({
-            last_counter_heartbeat_at: heartbeatAt,
-            counter_heartbeat_actor: actor.email,
-          })
-          .eq('id', 1);
-      } catch {
-        // Ignore if v6 heartbeat columns have not been added yet
-      }
-
-      const settingsWithHb = { ...settings, last_counter_heartbeat_at: heartbeatAt };
-      const status = getIstStoreStatus(settingsWithHb);
+      const status = getIstStoreStatus(settings);
       const liveMenu = await getLiveMenuMap(sb);
       const isOwner = actor.role === 'owner';
 
@@ -358,17 +343,17 @@ export default async function handler(req, res) {
         .map(([name, qty]) => ({ name, qty }));
 
       const visibleSettings = isOwner
-        ? settingsWithHb
+        ? settings
         : {
-            shop_name: settingsWithHb.shop_name,
-            manual_open_override: settingsWithHb.manual_open_override,
-            delivery_enabled: settingsWithHb.delivery_enabled,
-            last_counter_heartbeat_at: settingsWithHb.last_counter_heartbeat_at,
+            shop_name: settings.shop_name,
+            manual_open_override: settings.manual_open_override,
+            delivery_enabled: settings.delivery_enabled,
+            last_counter_heartbeat_at: settings.last_counter_heartbeat_at,
           };
 
       return res.status(200).json({
         supabaseConfigured: true,
-        lastSyncAt: heartbeatAt,
+        lastSyncAt: new Date().toISOString(),
         role: actor.role,
         actor,
         owner: isOwner ? actor : null,
@@ -432,6 +417,7 @@ export default async function handler(req, res) {
       'unsubscribe_push',
       'update_order',
       'verify_upi_payment',
+      'reject_upi_payment',
       'record_cash_payment',
       'update_menu_item',
       'bulk_update_menu',
@@ -494,6 +480,11 @@ export default async function handler(req, res) {
     }
 
     if (action === 'heartbeat') {
+      if (body.appKind !== 'counter') {
+        return res.status(403).json({
+          error: 'Forbidden: Only the IB Counter app (/counter) may send counter heartbeats.',
+        });
+      }
       const heartbeatAt = new Date().toISOString();
       const { error } = await sb
         .from('bakery_settings')
@@ -548,33 +539,13 @@ export default async function handler(req, res) {
       }
 
       if (body.paymentStatus !== undefined) {
-        const reqPay = String(body.paymentStatus).trim();
-        if (
-          ![
-            'unpaid_cod',
-            'awaiting_upi_payment',
-            'pending_upi_verification',
-            'paid',
-            'rejected',
-            'refund_due',
-            'refunded',
-          ].includes(reqPay)
-        ) {
-          return res.status(400).json({ error: 'Invalid payment status value.' });
-        }
-        if (reqPay === 'paid') {
-          return res.status(400).json({
-            error: 'Use Bank App UPI Verification or Cash Received recording to mark an order paid.',
-          });
-        }
-        if (reqPay === 'refunded' && !isOwner) {
-          return res.status(403).json({ error: 'Only the Owner can mark a refund completed.' });
-        }
-        patch.payment_status = reqPay;
+        return res.status(403).json({
+          error: 'Direct payment_status edits are blocked. Use Bank Verify, Reject UPI, Cash Received, Mark Refunded, or Cancel.',
+        });
       }
 
       const targetStatus = patch.order_status || existingOrder.order_status;
-      const effectivePayStatus = patch.payment_status || existingOrder.payment_status;
+      const effectivePayStatus = existingOrder.payment_status;
 
       // Rejected payments can never enter the kitchen or progress forward
       if (
@@ -619,10 +590,20 @@ export default async function handler(req, res) {
         }
       }
 
-      if (targetStatus === 'completed' && effectivePayStatus !== 'paid') {
-        return res.status(400).json({
-          error: 'Order cannot be completed until payment or cash received is recorded.',
-        });
+      if (targetStatus === 'completed') {
+        const paidTotal = Number(existingOrder.verified_amount || 0);
+        const subtotalTotal = Number(existingOrder.subtotal || 0);
+        if (effectivePayStatus !== 'paid' || paidTotal < subtotalTotal) {
+          return res.status(400).json({
+            error:
+              effectivePayStatus === 'paid'
+                ? `Cannot complete order: only ₹${paidTotal} of ₹${subtotalTotal} total has been received. Record the remaining ₹${Math.max(
+                    0,
+                    subtotalTotal - paidTotal
+                  )} cash first.`
+                : 'Order cannot be completed until full payment or cash received is recorded.',
+          });
+        }
       }
 
       if (targetStatus === 'cancelled') {
@@ -630,11 +611,27 @@ export default async function handler(req, res) {
         if (reason.length < 3) {
           return res.status(400).json({ error: 'Cancelling an order requires a clear reason.' });
         }
-        patch.reject_reason = reason;
-        if (existingOrder.payment_status === 'paid') {
-          patch.payment_status = 'refund_due';
+        const { data: rpcCancel, error: cancelRpcErr } = await sb.rpc('cancel_order_atomic', {
+          p_order_id: orderId,
+          p_reject_reason: reason,
+          p_actor_email: actor.email,
+          p_actor_role: actor.role,
+        });
+        if (cancelRpcErr || !rpcCancel) {
+          return res.status(500).json({
+            error: 'Atomic order cancel failed. Ensure supabase_upgrade_v10.sql has been run.',
+          });
         }
-      } else if (body.rejectReason !== undefined) {
+        if (rpcCancel.status === 'error' || rpcCancel.status === 'conflict') {
+          return res.status(Number(rpcCancel.code || 400)).json({ error: rpcCancel.error });
+        }
+        return res.status(200).json({
+          order: rpcCancel.order,
+          refundReviewFlagged: Boolean(rpcCancel.refundReviewFlagged),
+        });
+      }
+
+      if (body.rejectReason !== undefined) {
         patch.reject_reason = String(body.rejectReason || '').trim().slice(0, 160);
       }
 
@@ -755,83 +752,100 @@ export default async function handler(req, res) {
         }
       }
 
-      const soldOutRefundDue = soldOutNames.length > 0;
-      const finalPatch = soldOutRefundDue
-        ? {
-            ...check.patch,
-            order_status: 'cancelled',
-            payment_status: 'refund_due',
-            reject_reason: `Sold out during payment: ${soldOutNames.join(', ')}`.slice(0, 160),
-          }
-        : check.patch;
+      const { data: rpcVerify, error: verifyRpcErr } = await sb.rpc('verify_upi_payment_atomic', {
+        p_order_id: orderId,
+        p_entered_amount: Math.round(Number(body.enteredAmount)),
+        p_entered_utr: String(body.enteredUtr || ''),
+        p_actor_email: actor.email,
+        p_actor_role: actor.role,
+        p_sold_out_items: soldOutNames,
+      });
 
-      let { data, error } = await sb
+      if (verifyRpcErr || !rpcVerify) {
+        return res.status(500).json({
+          error: 'Atomic UPI verification failed. Ensure supabase_upgrade_v10.sql has been run.',
+        });
+      }
+      if (rpcVerify.status === 'error' || rpcVerify.status === 'conflict') {
+        return res.status(Number(rpcVerify.code || 400)).json({ error: rpcVerify.error });
+      }
+      return res.status(200).json({
+        order: rpcVerify.order,
+        soldOutRefundDue: Boolean(rpcVerify.soldOutRefundDue),
+        soldOutItems: soldOutNames,
+      });
+    }
+
+    if (action === 'reject_upi_payment') {
+      const orderId = String(body.orderId || '').trim().slice(0, 40);
+      if (!orderId) return res.status(400).json({ error: 'Missing order ID.' });
+      const reason = String(body.rejectReason || '').trim().slice(0, 160);
+      if (reason.length < 3) {
+        return res.status(400).json({ error: 'Declining a UPI payment requires a reason.' });
+      }
+
+      const { data: existingOrder, error: orderReadErr } = await sb
         .from('orders')
-        .update(finalPatch)
+        .select('*')
         .eq('id', orderId)
-        .neq('payment_status', 'paid')
-        .neq('payment_status', 'refund_due')
+        .maybeSingle();
+
+      if (orderReadErr) {
+        return res.status(503).json({ error: 'Database unavailable while loading order.', dbUnavailable: true });
+      }
+      if (!existingOrder) return res.status(404).json({ error: 'Order not found.' });
+      if (existingOrder.payment_method !== 'UPI_UTR') {
+        return res.status(400).json({ error: 'Only UPI orders can use reject_upi_payment.' });
+      }
+      if (
+        existingOrder.payment_status === 'paid' ||
+        Number(existingOrder.verified_amount || 0) > 0 ||
+        existingOrder.payment_status === 'refund_due'
+      ) {
+        return res.status(400).json({
+          error: 'Order already has verified money on file — cancel with refund review instead.',
+        });
+      }
+
+      const { data, error } = await sb
+        .from('orders')
+        .update({
+          order_status: 'cancelled',
+          payment_status: 'rejected',
+          reject_reason: reason,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', orderId)
+        .eq('order_status', existingOrder.order_status)
         .select()
         .single();
 
       if (error?.code === 'PGRST116') {
-        return res.status(409).json({
-          error: 'This UPI payment was already verified by another tap — refreshing.',
-        });
+        return res.status(409).json({ error: 'Order already updated by another tap.' });
       }
+      if (error || !data) return res.status(400).json({ error: 'Could not reject UPI payment.' });
 
-      if (error) {
-        ({ data, error } = await sb
-          .from('orders')
-          .update({
-            payment_status: finalPatch.payment_status,
-            order_status: finalPatch.order_status,
-            updated_at: finalPatch.updated_at,
-          })
-          .eq('id', orderId)
-          .neq('payment_status', 'paid')
-          .neq('payment_status', 'refund_due')
-          .select()
-          .single());
-        if (error?.code === 'PGRST116') {
-          return res.status(409).json({
-            error: 'This UPI payment was already verified by another tap — refreshing.',
-          });
-        }
-      }
-
-      if (error || !data) return res.status(400).json({ error: 'Could not verify UPI payment.' });
-
-      if (soldOutRefundDue) {
+      if (existingOrder.upi_utr) {
         await createOwnerAlert(sb, {
-          alertType: 'payment_sold_out_conflict',
-          severity: 'high',
-          title: `Sold Out During Payment · ${orderId}`,
-          detail: `Verified ₹${finalPatch.verified_amount} (UTR ${finalPatch.verified_utr}) but ${soldOutNames.join(', ')} sold out — marked refund_due.`,
+          alertType: 'upi_payment_rejected',
+          severity: 'medium',
+          title: `UPI UTR Declined · ${orderId}`,
+          detail: `${actor.email} declined UTR ${existingOrder.upi_utr}: ${reason}`,
           actorEmail: actor.email,
-          oldValue: 'awaiting_upi_payment',
-          newValue: 'refund_due',
+          oldValue: existingOrder.payment_status,
+          newValue: 'rejected',
         });
       }
 
       await logAdminActivity(sb, {
         actor,
-        actionType: soldOutRefundDue ? 'sold_out_refund_due' : 'verify_upi_payment',
+        actionType: 'reject_upi_payment',
         targetId: orderId,
-        oldValues: {
-          payment_status: existingOrder.payment_status,
-          verified_amount: existingOrder.verified_amount ?? 0,
-        },
-        newValues: {
-          payment_status: data.payment_status,
-          verified_amount: finalPatch.verified_amount,
-          verified_utr: finalPatch.verified_utr,
-        },
-        summary: soldOutRefundDue
-          ? `Sold out during payment on ${orderId}: ₹${finalPatch.verified_amount} marked refund_due`
-          : `Verified ₹${finalPatch.verified_amount} UPI (UTR ${finalPatch.verified_utr}) for ${orderId}`,
+        oldValues: { order_status: existingOrder.order_status, payment_status: existingOrder.payment_status },
+        newValues: { order_status: 'cancelled', payment_status: 'rejected', reject_reason: reason },
+        summary: `Declined UPI for ${orderId}: ${reason}`,
       });
-      return res.status(200).json({ order: data, soldOutRefundDue, soldOutItems: soldOutNames });
+      return res.status(200).json({ order: data });
     }
 
     if (action === 'record_cash_payment') {
@@ -859,55 +873,21 @@ export default async function handler(req, res) {
       });
       if (!cashCheck.ok) return res.status(400).json({ error: cashCheck.error });
 
-      let { data, error } = await sb
-        .from('orders')
-        .update(cashCheck.patch)
-        .eq('id', orderId)
-        .eq('payment_status', existingOrder.payment_status)
-        .select()
-        .single();
-
-      if (error?.code === 'PGRST116') {
-        return res.status(409).json({
-          error: 'Cash payment was already recorded by another tap — refreshing.',
+      const { data: rpcCash, error: cashRpcErr } = await sb.rpc('record_cash_payment_atomic', {
+        p_order_id: orderId,
+        p_entered_amount: Math.round(Number(body.enteredAmount)),
+        p_actor_email: actor.email,
+        p_actor_role: actor.role,
+      });
+      if (cashRpcErr || !rpcCash) {
+        return res.status(500).json({
+          error: 'Atomic cash recording failed. Ensure supabase_upgrade_v10.sql has been run.',
         });
       }
-
-      if (error) {
-        ({ data, error } = await sb
-          .from('orders')
-          .update({
-            payment_status: cashCheck.patch.payment_status,
-            updated_at: cashCheck.patch.updated_at,
-          })
-          .eq('id', orderId)
-          .eq('payment_status', existingOrder.payment_status)
-          .select()
-          .single());
-        if (error?.code === 'PGRST116') {
-          return res.status(409).json({
-            error: 'Cash payment was already recorded by another tap — refreshing.',
-          });
-        }
+      if (rpcCash.status === 'error' || rpcCash.status === 'conflict') {
+        return res.status(Number(rpcCash.code || 400)).json({ error: rpcCash.error });
       }
-
-      if (error || !data) return res.status(400).json({ error: 'Could not record cash payment.' });
-
-      await logAdminActivity(sb, {
-        actor,
-        actionType: 'record_cash_payment',
-        targetId: orderId,
-        oldValues: {
-          payment_status: existingOrder.payment_status,
-          verified_amount: existingOrder.verified_amount ?? 0,
-        },
-        newValues: {
-          payment_status: data.payment_status,
-          verified_amount: cashCheck.patch.verified_amount,
-        },
-        summary: `Recorded ₹${body.enteredAmount} cash received for ${orderId}`,
-      });
-      return res.status(200).json({ order: data });
+      return res.status(200).json({ order: rpcCash.order });
     }
 
     if (action === 'mark_refunded') {
@@ -1090,6 +1070,25 @@ export default async function handler(req, res) {
       await getLiveMenuMap(sb);
       const { error } = await sb.from('menu_items').update(patch).in('id', itemIds);
       if (error) return res.status(400).json({ error: 'Bulk menu update failed.' });
+
+      if (patch.in_stock === false) {
+        await createOwnerAlert(sb, {
+          alertType: 'bulk_sold_out',
+          severity: 'high',
+          title: `Bulk Sold-Out Alert · ${itemIds.length} items marked sold out`,
+          detail: `Marked sold out by ${actor.email}: ${itemIds.join(', ').slice(0, 220)}`,
+          actorEmail: actor.email,
+          oldValue: 'in_stock',
+          newValue: 'sold_out',
+        });
+        await sendPushNotificationToApps(sb, {
+          appKinds: ['owner'],
+          title: `Bulk Sold-Out · ${itemIds.length} items`,
+          body: `${actor.email} marked ${itemIds.length} items sold out.`,
+          url: '/owner',
+          tag: 'ib-bulk-sold-out',
+        });
+      }
 
       await logAdminActivity(sb, {
         actor,
@@ -1300,6 +1299,12 @@ export default async function handler(req, res) {
     }
 
     if (action === 'add_staff') {
+      const freshOwner = await requireAdminActor(req, res, {
+        ownerOnly: true,
+        freshWithinSec: 300,
+      });
+      if (!freshOwner) return;
+
       const email = String(body.email || '').trim().toLowerCase().slice(0, 120);
       const name = String(body.name || 'Counter Staff').trim().slice(0, 60) || 'Counter Staff';
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
@@ -1340,6 +1345,11 @@ export default async function handler(req, res) {
         .update({ active: false, updated_at: new Date().toISOString() })
         .eq('email', email);
 
+      await sb
+        .from('push_subscriptions')
+        .update({ active: false, updated_at: new Date().toISOString() })
+        .eq('actor_email', email);
+
       await bumpSessionControl(sb, email);
 
       await createOwnerAlert(sb, {
@@ -1370,6 +1380,15 @@ export default async function handler(req, res) {
       const result = await bumpSessionControl(sb, email);
       if (result?.error) {
         return res.status(400).json({ error: 'Could not revoke sessions. Run supabase_upgrade_v5.sql.' });
+      }
+
+      try {
+        await sb
+          .from('push_subscriptions')
+          .update({ active: false, updated_at: new Date().toISOString() })
+          .eq('actor_email', email);
+      } catch {
+        // Ignore if push_subscriptions table hasn't been created yet
       }
 
       await createOwnerAlert(sb, {
@@ -1789,6 +1808,13 @@ export default async function handler(req, res) {
             error: 'WhatsApp number must be a valid 10-digit Indian mobile number (e.g. 9666669169 or 919666669169).',
           });
         }
+        if (cleanWa !== String(currentSettings.whatsapp_number || '').trim()) {
+          const freshOwner = await requireAdminActor(req, res, {
+            ownerOnly: true,
+            freshWithinSec: 300,
+          });
+          if (!freshOwner) return;
+        }
         patch.whatsapp_number = cleanWa;
       }
       if (body.phoneDisplay !== undefined) {
@@ -1798,6 +1824,13 @@ export default async function handler(req, res) {
           return res.status(400).json({
             error: 'Call phone number must contain a valid 10-digit phone number.',
           });
+        }
+        if (pd !== String(currentSettings.phone_display || '').trim()) {
+          const freshOwner = await requireAdminActor(req, res, {
+            ownerOnly: true,
+            freshWithinSec: 300,
+          });
+          if (!freshOwner) return;
         }
         patch.phone_display = pd;
       }

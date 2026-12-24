@@ -143,6 +143,20 @@ function installSupabaseFetchMock(opts = {}) {
       return jsonRes({ status: 'created' });
     }
 
+    if (isRpc && table === 'cancel_order_atomic') {
+      const order = db.orders.find((o) => o.id === body.p_order_id);
+      if (!order) return jsonRes({ status: 'error', code: 404, error: 'Order not found.' });
+      order.order_status = 'cancelled';
+      order.reject_reason = body.p_reject_reason;
+      const cust = db.customers.find((c) => c.sub === order.customer_sub);
+      if (cust) {
+        const active = db.orders.filter((o) => o.customer_sub === cust.sub && o.order_status !== 'cancelled');
+        cust.orders_count = active.length;
+        cust.total_spent = active.reduce((s, o) => s + Number(o.subtotal || 0), 0);
+      }
+      return jsonRes({ status: 'ok', order, refundReviewFlagged: false });
+    }
+
     if (table === 'bakery_settings') {
       if (method === 'GET') return jsonRes(isSingle ? db.settings : [db.settings]);
       if (method === 'PATCH') {

@@ -160,6 +160,43 @@ function installRoleMock(opts = {}) {
         headers: { 'Content-Type': 'application/json' },
       });
 
+    if (url.pathname.includes('/rest/v1/rpc/')) {
+      if (table === 'record_cash_payment_atomic') {
+        const order = db.orders.find((o) => o.id === body.p_order_id);
+        if (!order) return jsonRes({ status: 'error', code: 404, error: 'Order not found.' });
+        const cur = order.payment_status === 'paid' ? Number(order.verified_amount || order.advance_due || order.subtotal) : 0;
+        const expectedRem = Math.max(0, Number(order.subtotal) - cur);
+        if (Number(body.p_entered_amount) !== expectedRem) {
+          return jsonRes({ status: 'error', code: 400, error: 'Cash amount mismatch.' });
+        }
+        order.payment_status = 'paid';
+        order.verified_amount = cur + Number(body.p_entered_amount);
+        order.order_status = order.order_status === 'new' ? 'accepted' : order.order_status;
+        return jsonRes({ status: 'ok', order });
+      }
+      if (table === 'cancel_order_atomic') {
+        const order = db.orders.find((o) => o.id === body.p_order_id);
+        if (!order) return jsonRes({ status: 'error', code: 404, error: 'Order not found.' });
+        const needsRefund =
+          ['paid', 'pending_upi_verification', 'refund_due'].includes(order.payment_status) ||
+          Number(order.verified_amount || 0) > 0 ||
+          Boolean(order.upi_utr);
+        order.order_status = 'cancelled';
+        order.payment_status = needsRefund ? 'refund_due' : order.payment_status;
+        order.reject_reason = body.p_reject_reason;
+        return jsonRes({ status: 'ok', order, refundReviewFlagged: needsRefund });
+      }
+      if (table === 'verify_upi_payment_atomic') {
+        const order = db.orders.find((o) => o.id === body.p_order_id);
+        if (!order) return jsonRes({ status: 'error', code: 404, error: 'Order not found.' });
+        order.payment_status = 'paid';
+        order.verified_amount = body.p_entered_amount;
+        order.verified_utr = body.p_entered_utr;
+        order.order_status = order.order_status === 'new' ? 'accepted' : order.order_status;
+        return jsonRes({ status: 'ok', order, soldOutRefundDue: false });
+      }
+    }
+
     const handleTable = (arr, pk = 'id') => {
       if (method === 'GET') {
         const filtered = applyQueryFilters(arr, url.searchParams);

@@ -198,6 +198,7 @@ function installAdversarialTestDb(opts = {}) {
           advance_due: body.p_advance_due,
           payment_method: body.p_payment_method,
           upi_utr: body.p_upi_utr || '',
+          utr_submit_count: 0,
           verified_utr: '',
           verified_amount: null,
           payment_status: body.p_payment_status,
@@ -211,6 +212,75 @@ function installAdversarialTestDb(opts = {}) {
         };
         db.orders.unshift(order);
         return jsonRes({ status: 'created', order });
+      } finally {
+        rpcLock = false;
+      }
+    }
+
+    if (isRpc && table === 'verify_upi_payment_atomic') {
+      while (rpcLock) await new Promise((r) => setTimeout(r, 2));
+      rpcLock = true;
+      try {
+        const order = db.orders.find((o) => o.id === body.p_order_id);
+        if (!order) return jsonRes({ status: 'error', code: 404, error: 'Order not found.' });
+        if (order.payment_method !== 'UPI_UTR') {
+          return jsonRes({ status: 'error', code: 400, error: 'Only UPI orders require verification.' });
+        }
+        if (['paid', 'refund_due', 'refunded'].includes(order.payment_status)) {
+          return jsonRes({ status: 'conflict', code: 409, error: 'This UPI payment was already verified.' });
+        }
+        if (order.order_status === 'cancelled') {
+          return jsonRes({ status: 'error', code: 400, error: 'Cannot verify payment on cancelled order.' });
+        }
+        const subUtr = String(order.upi_utr || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+        const entUtr = String(body.p_entered_utr || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+        if (!subUtr || entUtr !== subUtr) {
+          return jsonRes({ status: 'error', code: 400, error: 'Bank UTR mismatch.' });
+        }
+        const expected = order.advance_due > 0 ? order.advance_due : order.subtotal;
+        if (Number(body.p_entered_amount) !== Number(expected)) {
+          return jsonRes({ status: 'error', code: 400, error: 'Amount mismatch.' });
+        }
+        const soldOut = Array.isArray(body.p_sold_out_items) ? body.p_sold_out_items : [];
+        const hasSoldOut = soldOut.length > 0;
+        order.payment_status = hasSoldOut ? 'refund_due' : 'paid';
+        order.order_status = hasSoldOut ? 'cancelled' : order.order_status === 'new' ? 'accepted' : order.order_status;
+        order.verified_amount = body.p_entered_amount;
+        order.verified_utr = entUtr;
+        if (hasSoldOut) {
+          order.reject_reason = `Sold out during payment: ${soldOut.join(', ')}`;
+          db.owner_alerts.unshift({
+            id: db.owner_alerts.length + 1,
+            alert_type: 'payment_sold_out_conflict',
+            severity: 'high',
+            title: `Sold Out During Payment · ${order.id}`,
+            acknowledged: false,
+            created_at: new Date().toISOString(),
+          });
+        }
+        return jsonRes({ status: 'ok', order, soldOutRefundDue: hasSoldOut });
+      } finally {
+        rpcLock = false;
+      }
+    }
+
+    if (isRpc && table === 'cancel_order_atomic') {
+      while (rpcLock) await new Promise((r) => setTimeout(r, 2));
+      rpcLock = true;
+      try {
+        const order = db.orders.find((o) => o.id === body.p_order_id);
+        if (!order) return jsonRes({ status: 'error', code: 404, error: 'Order not found.' });
+        if (['completed', 'cancelled'].includes(order.order_status)) {
+          return jsonRes({ status: 'conflict', code: 409, error: 'Already finalized.' });
+        }
+        const needsRefund =
+          ['paid', 'pending_upi_verification', 'refund_due'].includes(order.payment_status) ||
+          Number(order.verified_amount || 0) > 0 ||
+          Boolean(order.upi_utr);
+        order.order_status = 'cancelled';
+        order.payment_status = needsRefund ? 'refund_due' : order.payment_status;
+        order.reject_reason = body.p_reject_reason;
+        return jsonRes({ status: 'ok', order, refundReviewFlagged: needsRefund });
       } finally {
         rpcLock = false;
       }
@@ -335,6 +405,7 @@ test('Attack 1: Fake (000000000000 / junk) and Reused UTR + Staff Bank Mismatch 
         payment_status: 'awaiting_upi_payment',
         order_status: 'new',
         upi_utr: '',
+        utr_submit_count: 0,
         subtotal: 80,
         advance_due: 80,
         items: [{ id: 'chicken-tikka-roll', name: 'Chicken Tikka Roll', qty: 2 }],

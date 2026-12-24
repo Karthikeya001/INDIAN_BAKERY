@@ -186,7 +186,7 @@ test('Fail-Safe 2: Missing or >2 min stale counter heartbeat during shop hours p
       {
         method: 'POST',
         headers: { cookie: makeCookieHeader({ sub: 's1', name: 'Staff', email: 'staff@indianbakery.in' }) },
-        body: { action: 'heartbeat' },
+        body: { action: 'heartbeat', appKind: 'counter' },
       },
       hbRes
     );

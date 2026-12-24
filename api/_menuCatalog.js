@@ -232,6 +232,10 @@ export async function getLiveMenuMap(sb) {
   return merged;
 }
 
+export const MAX_QTY_PER_ITEM = 20;
+export const MAX_TOTAL_QUANTITY = 40;
+export const MAX_ORDER_SUBTOTAL = 15000;
+
 export function resolveServerCartItems(rawItems, liveMenuMap) {
   if (!Array.isArray(rawItems) || rawItems.length === 0 || rawItems.length > 20) {
     return { error: 'Cart must contain between 1 and 20 items.' };
@@ -239,6 +243,7 @@ export function resolveServerCartItems(rawItems, liveMenuMap) {
 
   const verifiedItems = [];
   let subtotal = 0;
+  let totalQty = 0;
   let hasEggless = false;
 
   for (const raw of rawItems) {
@@ -247,8 +252,16 @@ export function resolveServerCartItems(rawItems, liveMenuMap) {
     }
     const id = String(raw.id || '').slice(0, 80);
     const qty = Number(raw.qty);
-    if (!Number.isInteger(qty) || qty < 1 || qty > 25) {
-      return { error: `Invalid quantity for item ${id || 'unknown'}.` };
+    if (!Number.isInteger(qty) || qty < 1 || qty > MAX_QTY_PER_ITEM) {
+      return {
+        error: `Invalid quantity for item ${id || 'unknown'} (max ${MAX_QTY_PER_ITEM} per item).`,
+      };
+    }
+    totalQty += qty;
+    if (totalQty > MAX_TOTAL_QUANTITY) {
+      return {
+        error: `Maximum ${MAX_TOTAL_QUANTITY} total units per online order. Call +91 96666 69169 for bulk orders.`,
+      };
     }
 
     const catalogItem = liveMenuMap.get(id);

@@ -66,6 +66,11 @@ function LargeCounterOrderCard({ ord, savingKey, onRunAction }) {
   const dueAmount =
     ord.advance_due > 0 && ord.advance_due < ord.subtotal ? ord.advance_due : ord.subtotal;
   const isPaid = ord.payment_status === 'paid';
+  const collectedAmt = isPaid
+    ? Number(ord.verified_amount ?? ord.advance_due ?? ord.subtotal ?? 0)
+    : 0;
+  const remainingCashDue = Math.max(0, Number(ord.subtotal || 0) - collectedAmt);
+  const isFullyPaid = isPaid && remainingCashDue === 0;
   const isUpi = ord.payment_method === 'UPI_UTR';
   const isAwaitingUpi = ord.payment_status === 'awaiting_upi_payment';
   const isRejectedPay = ord.payment_status === 'rejected';
@@ -74,7 +79,7 @@ function LargeCounterOrderCard({ ord, savingKey, onRunAction }) {
   const waUrl = buildCustomerWaUrl(ord);
 
   const [payOpen, setPayOpen] = useState(false);
-  const [cashAmount, setCashAmount] = useState(String(dueAmount));
+  const [cashAmount, setCashAmount] = useState(String(remainingCashDue || dueAmount));
   const [bankAmount, setBankAmount] = useState(String(dueAmount));
   const [bankUtr, setBankUtr] = useState(ord.upi_utr || '');
   const [cancelOpen, setCancelOpen] = useState(false);
@@ -87,7 +92,7 @@ function LargeCounterOrderCard({ ord, savingKey, onRunAction }) {
     (!isUpi || isPaid);
   const canMarkReady =
     (ord.order_status === 'accepted' || ord.order_status === 'preparing') && !isRejectedPay;
-  const canHandOver = ord.order_status === 'ready' && isPaid;
+  const canHandOver = ord.order_status === 'ready' && isFullyPaid;
 
   return (
     <article
@@ -222,7 +227,7 @@ function LargeCounterOrderCard({ ord, savingKey, onRunAction }) {
       {/* Inline Payment Received Drawer (Cash or Bank UTR Check) */}
       {payOpen && !isPaid && (
         <div className="mt-3 rounded-[18px] border-2 border-[#17120F] bg-[#FFFBEB] p-3.5 text-xs">
-          {isUpi ? (
+          {isUpi && !isPaid ? (
             <div className="space-y-2.5">
               <p className="font-extrabold text-[#17120F]">
                 Match Bank App Credit (Expected: ₹{dueAmount}, Customer UTR: {ord.upi_utr || 'not submitted'})
@@ -272,7 +277,7 @@ function LargeCounterOrderCard({ ord, savingKey, onRunAction }) {
           ) : (
             <div className="space-y-2.5">
               <p className="font-extrabold text-[#17120F]">
-                Record Cash Received at Counter (Due: ₹{dueAmount})
+                Record Cash Received at Counter (Remaining Due: ₹{remainingCashDue || dueAmount})
               </p>
               <div className="flex flex-wrap gap-2">
                 <input
@@ -370,15 +375,21 @@ function LargeCounterOrderCard({ ord, savingKey, onRunAction }) {
           {/* 2. PAYMENT RECEIVED */}
           <button
             type="button"
-            disabled={busy || isPaid || isAwaitingUpi}
+            disabled={busy || isFullyPaid || isAwaitingUpi}
             onClick={() => setPayOpen((v) => !v)}
             className={`flex min-h-[54px] items-center justify-center gap-1.5 rounded-[16px] px-3 text-sm font-extrabold shadow disabled:cursor-not-allowed disabled:opacity-40 ${
-              isPaid
+              isFullyPaid
                 ? 'bg-emerald-100 text-emerald-900'
                 : 'bg-[#F2B400] text-[#17120F]'
             }`}
           >
-            <span>{isPaid ? 'Paid' : 'Payment Received'}</span>
+            <span>
+              {isFullyPaid
+                ? 'Paid Full'
+                : isPaid && remainingCashDue > 0
+                  ? `Collect Balance ₹${remainingCashDue}`
+                  : 'Payment Received'}
+            </span>
           </button>
 
           {/* 3. READY */}
@@ -420,8 +431,8 @@ function LargeCounterOrderCard({ ord, savingKey, onRunAction }) {
       {ord.order_status !== 'completed' && ord.order_status !== 'cancelled' && (
         <div className="mt-2 flex items-center justify-between text-[11px] font-bold text-[#665B54]">
           <span>
-            {ord.order_status === 'ready' && !isPaid
-              ? 'Tap "Payment Received" first to unlock Handed Over.'
+            {ord.order_status === 'ready' && !isFullyPaid
+              ? `Collect full ₹${ord.subtotal} ("Payment Received") to unlock Handed Over.`
               : isUpi && !isPaid && ord.order_status === 'new'
                 ? 'Tap "Payment Received" to check Bank UTR first.'
                 : ''}
@@ -572,7 +583,7 @@ export default function CounterPwa({
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           credentials: 'include',
-          body: JSON.stringify({ action: 'heartbeat' }),
+          body: JSON.stringify({ action: 'heartbeat', appKind: 'counter' }),
         });
         if (hb.ok) {
           setIsOffline(false);

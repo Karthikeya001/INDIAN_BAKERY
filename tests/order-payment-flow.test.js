@@ -156,6 +156,7 @@ function installStatefulSupabaseMock(opts = {}) {
           advance_due: body.p_advance_due,
           payment_method: body.p_payment_method,
           upi_utr: body.p_upi_utr || '',
+          utr_submit_count: 0,
           payment_status: body.p_payment_status,
           order_status: 'new',
           idempotency_key: body.p_idempotency_key || '',
@@ -174,6 +175,28 @@ function installStatefulSupabaseMock(opts = {}) {
       } finally {
         rpcLockHeld = false;
       }
+    }
+
+    if (isRpc && resource === 'verify_upi_payment_atomic') {
+      const order = db.orders.find((o) => o.id === body.p_order_id);
+      if (!order) return jsonRes({ status: 'error', code: 404, error: 'Order not found.' });
+      if (['paid', 'refund_due', 'refunded'].includes(order.payment_status)) {
+        return jsonRes({ status: 'conflict', code: 409, error: 'Already verified.' });
+      }
+      const subUtr = String(order.upi_utr || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+      const entUtr = String(body.p_entered_utr || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+      if (!subUtr || entUtr !== subUtr) {
+        return jsonRes({ status: 'error', code: 400, error: 'Bank UTR mismatch.' });
+      }
+      const expected = order.advance_due > 0 ? order.advance_due : order.subtotal;
+      if (Number(body.p_entered_amount) !== Number(expected)) {
+        return jsonRes({ status: 'error', code: 400, error: 'Amount mismatch.' });
+      }
+      order.payment_status = 'paid';
+      order.order_status = order.order_status === 'new' ? 'accepted' : order.order_status;
+      order.verified_amount = body.p_entered_amount;
+      order.verified_utr = entUtr;
+      return jsonRes({ status: 'ok', order, soldOutRefundDue: false });
     }
 
     if (isRpc && resource === 'track_analytics_event_atomic') {
@@ -425,7 +448,7 @@ test('Rule 3: Staff cannot mark UPI order paid blindly or with mismatched bank-a
       },
       blindRes
     );
-    assert.equal(blindRes.statusCode, 400);
+    assert.equal(blindRes.statusCode, 403);
 
     // Mismatched amount must fail and leave payment unverified
     const badAmtRes = makeMockRes();
