@@ -1,5 +1,11 @@
 import crypto from 'node:crypto';
-import { CUSTOM_CAKE_WEIGHTS, getLiveMenuMap, resolveServerCartItems } from './_menuCatalog.js';
+import {
+  CUSTOM_CAKE_SLOTS,
+  CUSTOM_CAKE_WEIGHTS,
+  getLiveMenuMap,
+  resolveServerCartItems,
+} from './_menuCatalog.js';
+import { buildServerUpiQr, normalizeUtr } from './_payments.js';
 import { verifyTableToken } from './_session.js';
 import {
   evaluateZoneRules,
@@ -16,13 +22,78 @@ function normalizeIndianPhone(raw) {
   return trimmed;
 }
 
-function makeOrderId() {
-  const d = new Date();
-  const yy = String(d.getFullYear()).slice(-2);
-  const mm = String(d.getMonth() + 1).padStart(2, '0');
-  const dd = String(d.getDate()).padStart(2, '0');
-  const rand = crypto.randomBytes(2).toString('hex').toUpperCase();
-  return `IB-${yy}${mm}${dd}-${rand}`;
+function getIstDateTimeParts(now = new Date()) {
+  const dayStr = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(now);
+  const timeParts = new Intl.DateTimeFormat('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    hour: 'numeric',
+    minute: 'numeric',
+    hour12: false,
+  }).formatToParts(now);
+  const hour = Number(timeParts.find((p) => p.type === 'hour')?.value ?? 12);
+  const minute = Number(timeParts.find((p) => p.type === 'minute')?.value ?? 0);
+  return { dayStr, totalMins: hour * 60 + minute };
+}
+
+export function makeOrderId(now = new Date()) {
+  const { dayStr } = getIstDateTimeParts(now);
+  const yymmdd = dayStr.replace(/-/g, '').slice(2);
+  const rand = crypto.randomBytes(5).toString('hex').toUpperCase();
+  return `IB-${yymmdd}-${rand}`;
+}
+
+export function validateCustomCakeSchedule({ pickupDate, pickupSlot }, now = new Date()) {
+  const dateStr = String(pickupDate || '').trim();
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr);
+  if (!m) {
+    return { error: 'Please choose a valid pickup date (YYYY-MM-DD).' };
+  }
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  const dt = new Date(Date.UTC(y, mo - 1, d));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) {
+    return { error: 'Please choose a valid calendar date for your Custom Cake.' };
+  }
+
+  const { dayStr: todayIst, totalMins: nowIstMins } = getIstDateTimeParts(now);
+  if (dateStr < todayIst) {
+    return { error: 'Custom Cake pickup date cannot be in the past.' };
+  }
+
+  const maxDate = new Date(Date.parse(`${todayIst}T00:00:00Z`) + 90 * 86400000)
+    .toISOString()
+    .slice(0, 10);
+  if (dateStr > maxDate) {
+    return { error: 'Custom Cakes can be scheduled up to 90 days in advance.' };
+  }
+
+  const slotStr = String(pickupSlot || '').trim();
+  const slotObj = CUSTOM_CAKE_SLOTS.find((s) => s.label === slotStr);
+  if (!slotObj) {
+    return { error: 'Please select a valid Custom Cake pickup time slot.' };
+  }
+
+  if (dateStr === todayIst && nowIstMins >= slotObj.cutoffMinutes) {
+    return { error: `"${slotObj.label}" has already ended today. Choose a later slot or tomorrow.` };
+  }
+
+  return { pickupDate: dateStr, pickupSlot: slotObj.label };
+}
+
+function getIdempotencyKey(req, body) {
+  const headerVal =
+    req.headers?.['idempotency-key'] ||
+    req.headers?.['Idempotency-Key'] ||
+    (typeof req.headers?.get === 'function' ? req.headers.get('idempotency-key') : '');
+  const raw = String(headerVal || body?.idempotencyKey || '').trim();
+  if (!raw) return '';
+  return /^[A-Za-z0-9_-]{12,80}$/.test(raw) ? raw : null;
 }
 
 export default async function handler(req, res) {
@@ -37,14 +108,13 @@ export default async function handler(req, res) {
     let { data, error } = await sb
       .from('orders')
       .select(
-        'id, order_mode, table_number, delivery_address, items, subtotal, advance_due, payment_method, payment_status, order_status, reject_reason, distance_km, location_zone, pickup_date, pickup_slot, is_eggless_order, created_at'
+        'id, order_mode, table_number, delivery_address, items, subtotal, advance_due, payment_method, upi_utr, payment_status, order_status, reject_reason, distance_km, location_zone, pickup_date, pickup_slot, is_eggless_order, created_at'
       )
       .eq('customer_sub', user.sub)
       .order('created_at', { ascending: false })
       .limit(15);
 
     if (error) {
-      // Fallback if reject_reason column hasn't been added yet
       ({ data, error } = await sb
         .from('orders')
         .select(
@@ -61,7 +131,7 @@ export default async function handler(req, res) {
     return res.status(200).json({ orders: data || [] });
   }
 
-  if (req.method === 'POST') {
+  if (req.method === 'POST' || req.method === 'PATCH') {
     const user = await requireAuthenticatedCustomer(req, res);
     if (!user) return;
     if (!sb) {
@@ -77,18 +147,81 @@ export default async function handler(req, res) {
       return res.status(400).json({ error: 'Invalid request body' });
     }
 
-    // Rate-limit: max 5 active/recent orders in 30 minutes per Google account
-    const sinceIso = new Date(Date.now() - 30 * 60 * 1000).toISOString();
-    const { count: recentCount } = await sb
-      .from('orders')
-      .select('id', { count: 'exact', head: true })
-      .eq('customer_sub', user.sub)
-      .gte('created_at', sinceIso);
+    // Step 2 of UPI checkout: Customer attaches bank UTR onto an existing server-created order
+    if (req.method === 'PATCH' || body.action === 'submit_utr') {
+      const orderId = String(body.orderId || '').trim().slice(0, 40);
+      if (!orderId) {
+        return res.status(400).json({ error: 'Missing order ID.' });
+      }
+      const cleanUtr = normalizeUtr(body.upiUtr);
+      if (!cleanUtr) {
+        return res.status(400).json({
+          error: 'Please enter a valid 10–22 character UPI Transaction / UTR number.',
+        });
+      }
 
-    if ((recentCount || 0) >= 5) {
-      return res.status(429).json({
-        error: 'Too many orders placed in a short time. Please call +91 96666 69169 for bulk help.',
-      });
+      const { data: existing, error: fetchErr } = await sb
+        .from('orders')
+        .select('*')
+        .eq('id', orderId)
+        .maybeSingle();
+
+      if (fetchErr || !existing || existing.customer_sub !== user.sub) {
+        return res.status(404).json({ error: 'Order not found on your account.' });
+      }
+      if (existing.order_status === 'cancelled') {
+        return res.status(400).json({ error: 'Cancelled orders cannot accept UTR submissions.' });
+      }
+      if (existing.payment_method !== 'UPI_UTR') {
+        return res.status(400).json({ error: 'This counter order does not require UPI UTR.' });
+      }
+      if (existing.payment_status === 'paid') {
+        return res.status(400).json({ error: 'This order is already verified as paid.' });
+      }
+
+      const { data: dupUtr } = await sb
+        .from('orders')
+        .select('id')
+        .eq('upi_utr', cleanUtr)
+        .neq('id', orderId)
+        .maybeSingle();
+
+      if (dupUtr) {
+        return res.status(400).json({
+          error: 'This UPI UTR number has already been submitted for another order.',
+        });
+      }
+
+      const { data: updated, error: updErr } = await sb
+        .from('orders')
+        .update({
+          upi_utr: cleanUtr,
+          payment_status: 'pending_upi_verification',
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', orderId)
+        .eq('customer_sub', user.sub)
+        .select()
+        .single();
+
+      if (updErr) {
+        if (updErr.code === '23505') {
+          return res.status(400).json({
+            error: 'This UPI UTR number has already been used for another active order.',
+          });
+        }
+        return res.status(400).json({ error: 'Could not attach UTR to this order.' });
+      }
+
+      return res.status(200).json({ order: updated });
+    }
+
+    const idempotencyKey = getIdempotencyKey(req, body);
+    if (idempotencyKey === null) {
+      return res.status(400).json({ error: 'Invalid Idempotency-Key format.' });
+    }
+    if (!idempotencyKey) {
+      return res.status(400).json({ error: 'Missing Idempotency-Key for order creation.' });
     }
 
     const orderMode = String(body.orderMode || '').trim();
@@ -109,8 +242,6 @@ export default async function handler(req, res) {
     const tableNumber = String(body.tableNumber || '').trim().slice(0, 20);
     const deliveryAddress = String(body.deliveryAddress || '').trim().slice(0, 180);
     const notes = String(body.notes || '').trim().slice(0, 200);
-    const pickupDate = String(body.pickupDate || '').trim().slice(0, 20);
-    const pickupSlot = String(body.pickupSlot || '').trim().slice(0, 40);
     const viaTableQr = Boolean(body.viaTableQr && tableNumber);
     const tableSig = String(body.tableSig || '').trim().slice(0, 64);
     const tableVerified = viaTableQr && verifyTableToken(tableNumber, tableSig);
@@ -163,20 +294,51 @@ export default async function handler(req, res) {
       });
     }
 
+    // Rule 2: Dine-in and Counter Pickup are paid at the counter; Delivery and Custom Cake require advance UPI.
+    const isAdvanceOrder = orderMode === '5km Delivery' || orderMode === 'Custom Cake';
+    const requestedMethod = String(body.paymentMethod || '').trim();
+    if (!['COD', 'UPI_UTR'].includes(requestedMethod)) {
+      return res.status(400).json({ error: 'Invalid payment method.' });
+    }
+    if (isAdvanceOrder && requestedMethod !== 'UPI_UTR') {
+      return res.status(400).json({
+        error: `${orderMode} orders require advance UPI payment. Dine-In and Counter Pickup are paid at the counter.`,
+      });
+    }
+    if (!isAdvanceOrder && requestedMethod !== 'COD') {
+      return res.status(400).json({
+        error: `${orderMode} orders are paid at the counter after staff confirm your order.`,
+      });
+    }
+    const paymentMethod = isAdvanceOrder ? 'UPI_UTR' : 'COD';
+
     let verifiedItems = [];
     let subtotal = 0;
     let isEgglessOrder = false;
+    let pickupDate = '';
+    let pickupSlot = '';
 
     if (orderMode === 'Custom Cake') {
       const cake = body.customCake || {};
-      const wObj = CUSTOM_CAKE_WEIGHTS.find((w) => w.id === cake.weightId) || CUSTOM_CAKE_WEIGHTS[1];
+      const wObj = CUSTOM_CAKE_WEIGHTS.find((w) => w.id === cake.weightId);
+      if (!wObj) {
+        return res.status(400).json({ error: 'Invalid Custom Cake weight selected.' });
+      }
+      const sched = validateCustomCakeSchedule({
+        pickupDate: body.pickupDate,
+        pickupSlot: body.pickupSlot,
+      });
+      if (sched.error) {
+        return res.status(400).json({ error: sched.error });
+      }
+      pickupDate = sched.pickupDate;
+      pickupSlot = sched.pickupSlot;
+
       const occasion = String(cake.occasion || 'Birthday').slice(0, 40);
       const dietary = String(cake.dietary || '100% Eggless').slice(0, 30);
       const flavour = String(cake.flavour || 'Custom').slice(0, 60);
       const cakeMsg = String(cake.message || '').slice(0, 80);
-      if (!pickupDate || !pickupSlot) {
-        return res.status(400).json({ error: 'Please select a pickup/delivery date and time slot for Custom Cakes.' });
-      }
+
       isEgglessOrder = /eggless/i.test(dietary) || /eggless/i.test(notes);
       subtotal = wObj.est;
       verifiedItems = [
@@ -203,17 +365,6 @@ export default async function handler(req, res) {
       isEgglessOrder = resolved.hasEggless || /eggless/i.test(notes);
     }
 
-    const paymentMethod = String(body.paymentMethod || '').trim();
-    if (!['COD', 'UPI_UTR'].includes(paymentMethod)) {
-      return res.status(400).json({ error: 'Invalid payment method.' });
-    }
-
-    if (paymentMethod === 'COD' && !zoneInfo.codAllowed) {
-      return res.status(400).json({
-        error: `${zoneInfo.label}. Cash on Delivery is only available within ${settings.cod_radius_km} km or via Table QR; UPI prepay is required.`,
-      });
-    }
-
     const advancePct = Number(settings.custom_cake_advance_pct || 50);
     const advanceDue =
       orderMode === 'Custom Cake'
@@ -222,127 +373,110 @@ export default async function handler(req, res) {
           ? subtotal
           : 0;
 
-    let upiUtr = '';
-    if (paymentMethod === 'UPI_UTR') {
-      if (!settings.upi_id) {
-        return res.status(400).json({
-          error: 'Store UPI ID is not configured yet by the owner in Admin Settings.',
-        });
+    if (paymentMethod === 'UPI_UTR' && !settings.upi_id) {
+      return res.status(400).json({
+        error: 'Store UPI ID is not configured yet by the owner in Admin Settings.',
+      });
+    }
+
+    const initialPaymentStatus = paymentMethod === 'UPI_UTR' ? 'awaiting_upi_payment' : 'unpaid_cod';
+
+    // Atomic order creation with advisory lock + idempotency inside Postgres
+    let rpcResult = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const candidateOrderId = makeOrderId();
+      const { data: rpcData, error: rpcErr } = await sb.rpc('create_order_atomic', {
+        p_order_id: candidateOrderId,
+        p_customer_sub: user.sub,
+        p_customer_name: customerName,
+        p_customer_email: user.email,
+        p_customer_phone: customerPhone,
+        p_customer_picture: user.picture || '',
+        p_order_mode: orderMode,
+        p_table_number: tableNumber,
+        p_delivery_address: deliveryAddress,
+        p_notes: notes,
+        p_items: verifiedItems,
+        p_subtotal: subtotal,
+        p_advance_due: advanceDue,
+        p_payment_method: paymentMethod,
+        p_upi_utr: '',
+        p_payment_status: initialPaymentStatus,
+        p_idempotency_key: idempotencyKey,
+        p_gps_lat: gpsLat,
+        p_gps_lng: gpsLng,
+        p_distance_km: zoneInfo.distanceKm,
+        p_location_zone: zoneInfo.zone,
+        p_claimed_via_table_qr: viaTableQr,
+        p_location_claim: zoneInfo.label,
+        p_pickup_date: pickupDate,
+        p_pickup_slot: pickupSlot,
+        p_is_eggless_order: isEgglessOrder,
+        p_max_per_window: 5,
+        p_window_minutes: 30,
+      });
+
+      if (!rpcErr && rpcData) {
+        rpcResult = rpcData;
+        break;
       }
-      upiUtr = String(body.upiUtr || '')
-        .trim()
-        .toUpperCase()
-        .replace(/[^A-Z0-9]/g, '');
-
-      if (!/^[A-Z0-9]{10,22}$/.test(upiUtr)) {
-        return res.status(400).json({
-          error: 'Please enter a valid 12-digit UPI Transaction / UTR number after paying.',
-        });
-      }
-
-      const { data: dupUtr } = await sb
-        .from('orders')
-        .select('id')
-        .eq('upi_utr', upiUtr)
-        .maybeSingle();
-
-      if (dupUtr) {
-        return res.status(400).json({
-          error: 'This UPI UTR number has already been submitted for another order.',
+      if (rpcErr?.code !== '23505') {
+        return res.status(500).json({
+          error: 'Could not save order on server. Ensure supabase_upgrade_v4.sql has been run.',
         });
       }
     }
 
-    const orderId = makeOrderId();
-    const paymentStatus = paymentMethod === 'UPI_UTR' ? 'pending_upi_verification' : 'unpaid_cod';
-
-    // Ensure customer row exists before inserting order (foreign key target), without bumping totals yet
-    const { data: custRow } = await sb
-      .from('customers')
-      .select('orders_count, total_spent')
-      .eq('sub', user.sub)
-      .maybeSingle();
-
-    await sb.from('customers').upsert(
-      {
-        sub: user.sub,
-        email: user.email,
-        name: customerName,
-        picture: user.picture || '',
-        phone: customerPhone,
-        orders_count: custRow?.orders_count || 0,
-        total_spent: custRow?.total_spent || 0,
-        last_seen_at: new Date().toISOString(),
-      },
-      { onConflict: 'sub' }
-    );
-
-    const { data: inserted, error: insertErr } = await sb
-      .from('orders')
-      .insert({
-        id: orderId,
-        customer_sub: user.sub,
-        customer_name: customerName,
-        customer_email: user.email,
-        customer_phone: customerPhone,
-        order_mode: orderMode,
-        table_number: tableNumber,
-        delivery_address: deliveryAddress,
-        notes,
-        items: verifiedItems,
-        subtotal,
-        advance_due: advanceDue,
-        payment_method: paymentMethod,
-        upi_utr: upiUtr,
-        payment_status: paymentStatus,
-        order_status: 'new',
-        gps_lat: gpsLat,
-        gps_lng: gpsLng,
-        distance_km: zoneInfo.distanceKm,
-        location_zone: zoneInfo.zone,
-        pickup_date: pickupDate,
-        pickup_slot: pickupSlot,
-        is_eggless_order: isEgglessOrder,
-      })
-      .select()
-      .single();
-
-    if (insertErr) {
-      if (insertErr.code === '23505') {
-        return res.status(400).json({
-          error: 'This UPI UTR number has already been used for another active order.',
-        });
-      }
-      return res.status(500).json({ error: 'Could not save order. Please try again.' });
+    if (!rpcResult) {
+      return res.status(500).json({ error: 'Could not generate a unique order ID. Please retry.' });
     }
 
-    // Increment customer order counts only AFTER order insert succeeded
-    await sb
-      .from('customers')
-      .update({
-        orders_count: (custRow?.orders_count || 0) + 1,
-        total_spent: (custRow?.total_spent || 0) + subtotal,
-        last_seen_at: new Date().toISOString(),
-      })
-      .eq('sub', user.sub);
+    if (rpcResult.status === 'rate_limited') {
+      return res.status(429).json({
+        error: 'Too many orders placed in a short time. Please call +91 96666 69169 for bulk help.',
+      });
+    }
 
-    await sb.from('analytics_events').insert({
-      event_type: 'order_submitted',
-      product_id: verifiedItems[0]?.id || '',
-      table_code: tableNumber,
-      customer_sub: user.sub,
-      metadata: {
-        orderId,
-        orderMode,
-        paymentMethod,
-        locationZone: zoneInfo.zone,
-        subtotal,
-      },
+    const savedOrder = rpcResult.order;
+    const deduplicated = rpcResult.status === 'deduplicated';
+    const paymentQr =
+      savedOrder.payment_method === 'UPI_UTR'
+        ? buildServerUpiQr({
+            upiId: settings.upi_id,
+            upiName: settings.upi_name,
+            amount: savedOrder.advance_due > 0 ? savedOrder.advance_due : savedOrder.subtotal,
+            orderId: savedOrder.id,
+            orderMode: savedOrder.order_mode,
+          })
+        : null;
+
+    if (!deduplicated) {
+      try {
+        await sb.from('analytics_events').insert({
+          event_type: 'order_submitted',
+          product_id: verifiedItems[0]?.id || '',
+          table_code: tableNumber,
+          customer_sub: user.sub,
+          metadata: {
+            orderId: savedOrder.id,
+            orderMode,
+            paymentMethod,
+            locationZone: zoneInfo.zone,
+            subtotal,
+          },
+        });
+      } catch {
+        // Best-effort telemetry log
+      }
+    }
+
+    return res.status(deduplicated ? 200 : 201).json({
+      order: savedOrder,
+      deduplicated,
+      paymentQr,
     });
-
-    return res.status(201).json({ order: inserted });
   }
 
-  res.setHeader('Allow', 'GET, POST');
+  res.setHeader('Allow', 'GET, POST, PATCH');
   return res.status(405).json({ error: 'Method not allowed' });
 }

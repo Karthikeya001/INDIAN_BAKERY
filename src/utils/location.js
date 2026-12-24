@@ -26,9 +26,9 @@ export function requestCustomerLocation() {
       },
       (err) => {
         if (err.code === 1) {
-          reject(new Error('Location permission denied. UPI Prepay will be used to confirm.'));
+          reject(new Error('Location permission denied. Delivery requires GPS within 15 km; Counter Pickup is paid at counter.'));
         } else {
-          reject(new Error('Could not detect GPS right now. UPI Prepay can still confirm your order.'));
+          reject(new Error('Could not detect GPS right now. Delivery requires GPS; Counter Pickup works at the counter.'));
         }
       },
       { enableHighAccuracy: true, timeout: 9000, maximumAge: 60000 }
@@ -37,46 +37,58 @@ export function requestCustomerLocation() {
 }
 
 export function computeClientZone({ orderMode, viaTableQr, gps, settings }) {
-  const codRadius = Number(settings?.codRadiusKm ?? 5);
   const prepayRadius = Number(settings?.prepayRadiusKm ?? 15);
   const shopLat = Number(settings?.shopLat ?? 16.753488);
   const shopLng = Number(settings?.shopLng ?? 78.022172);
+  const isDelivery = orderMode === '5km Delivery';
   const isCustomCake = orderMode === 'Custom Cake';
+  const isCounterMode = orderMode === 'Dine-In' || orderMode === 'Counter Pickup';
+  const deliveryEnabled = Boolean(settings?.deliveryEnabled ?? true);
 
-  if (viaTableQr && orderMode === 'Dine-In') {
+  const hasValidGps =
+    gps &&
+    typeof gps.lat === 'number' &&
+    typeof gps.lng === 'number' &&
+    Number.isFinite(gps.lat) &&
+    Number.isFinite(gps.lng);
+
+  const distanceKm = hasValidGps ? haversineKm(shopLat, shopLng, gps.lat, gps.lng) : null;
+
+  if (orderMode === 'Dine-In' && viaTableQr) {
     return {
       zone: 'table_qr',
-      distanceKm: 0,
+      distanceKm: distanceKm ?? 0,
       codAllowed: true,
-      deliveryAllowed: true,
+      deliveryAllowed: false,
       prepayRequired: false,
-      label: 'In-Shop Table QR Verified · Pay at Counter or UPI',
+      label: 'Table QR Claimed · Pay at Counter after staff confirmation',
     };
   }
 
-  if (!gps || !Number.isFinite(gps.lat) || !Number.isFinite(gps.lng)) {
+  if (isCounterMode) {
+    return {
+      zone: distanceKm !== null ? (distanceKm <= 5 ? 'local_cod' : 'counter_pickup') : 'counter_pickup',
+      distanceKm,
+      codAllowed: true,
+      deliveryAllowed: false,
+      prepayRequired: false,
+      label:
+        distanceKm !== null
+          ? `GPS claim ${distanceKm} km · Pay at Counter after staff confirm your order`
+          : 'Counter Order · Pay at Counter after staff confirm your order',
+    };
+  }
+
+  if (distanceKm === null) {
     return {
       zone: 'gps_denied',
       distanceKm: null,
       codAllowed: false,
       deliveryAllowed: false,
       prepayRequired: true,
-      label: `Share GPS to unlock ${codRadius} km COD / delivery, or prepay UPI for Pickup`,
-    };
-  }
-
-  const distanceKm = haversineKm(shopLat, shopLng, gps.lat, gps.lng);
-
-  if (distanceKm <= codRadius) {
-    return {
-      zone: 'local_cod',
-      distanceKm,
-      codAllowed: !isCustomCake,
-      deliveryAllowed: Boolean(settings?.deliveryEnabled ?? true),
-      prepayRequired: isCustomCake,
-      label: isCustomCake
-        ? `${distanceKm} km away · Custom Cakes require UPI advance`
-        : `${distanceKm} km away (within ${codRadius} km) · COD & Pickup Unlocked`,
+      label: isDelivery
+        ? `Share GPS to check ${prepayRadius} km delivery zone · Advance UPI required`
+        : 'Custom Cake · Advance UPI required before baking',
     };
   }
 
@@ -85,9 +97,11 @@ export function computeClientZone({ orderMode, viaTableQr, gps, settings }) {
       zone: 'prepay_15km',
       distanceKm,
       codAllowed: false,
-      deliveryAllowed: Boolean(settings?.deliveryEnabled ?? true),
+      deliveryAllowed: deliveryEnabled && !isCustomCake,
       prepayRequired: true,
-      label: `${distanceKm} km away (${codRadius}–${prepayRadius} km zone) · UPI Prepay Required`,
+      label: isCustomCake
+        ? `GPS claim ${distanceKm} km · Custom Cake advance via UPI required`
+        : `GPS claim ${distanceKm} km (within ${prepayRadius} km) · Advance UPI payment required`,
     };
   }
 
@@ -97,6 +111,6 @@ export function computeClientZone({ orderMode, viaTableQr, gps, settings }) {
     codAllowed: false,
     deliveryAllowed: false,
     prepayRequired: true,
-    label: `${distanceKm} km away (> ${prepayRadius} km) · Delivery blocked; Prepay for Local Pickup only`,
+    label: `GPS claim ${distanceKm} km (> ${prepayRadius} km) · Delivery unavailable; use Counter Pickup`,
   };
 }

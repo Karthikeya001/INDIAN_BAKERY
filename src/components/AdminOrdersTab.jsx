@@ -70,7 +70,11 @@ function OrderCard({
   const waUrl = buildWhatsAppUrl(ord);
   const dueAmount = ord.advance_due > 0 && ord.advance_due < ord.subtotal ? ord.advance_due : ord.subtotal;
   const isPendingUpi = ord.payment_status === 'pending_upi_verification';
+  const isAwaitingUpi = ord.payment_status === 'awaiting_upi_payment';
+  const isUnpaidUpi = ord.payment_method === 'UPI_UTR' && ord.payment_status !== 'paid';
   const busy = savingKey === ord.id;
+  const [bankAmount, setBankAmount] = useState('');
+  const [bankUtr, setBankUtr] = useState('');
 
   return (
     <motion.article
@@ -99,7 +103,7 @@ function OrderCard({
             )}
             <span className="rounded-full bg-[#F6F2EB] px-2.5 py-0.5 text-[11px] font-bold text-[#17120F]">
               {ord.order_mode}
-              {ord.table_number ? ` · ${ord.table_number}` : ''}
+              {ord.table_number ? ` · ${ord.table_number} (claim)` : ''}
             </span>
             {ord.is_eggless_order && (
               <span className="rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-extrabold text-white uppercase">
@@ -190,18 +194,21 @@ function OrderCard({
         )}
       </div>
 
-      {/* UPI UTR Box */}
+      {/* UPI UTR Box (Bank App Confirmation Required) */}
       {ord.payment_method === 'UPI_UTR' && (
         <div
           className={`mt-3 rounded-[16px] p-3 text-xs ${
-            isPendingUpi ? 'bg-[#FFF7DC] ring-1 ring-[#F2B400]' : 'bg-[#F6F2EB]'
+            isPendingUpi || isAwaitingUpi ? 'bg-[#FFF7DC] ring-1 ring-[#F2B400]' : 'bg-[#F6F2EB]'
           }`}
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <span className="font-extrabold text-[#17120F] uppercase">UPI ₹{dueAmount}</span>
               <p className="mt-0.5 text-[11px] font-bold text-[#665B54]">
-                UTR: <code className="text-[#17120F] tracking-wider">{ord.upi_utr}</code>
+                Customer UTR:{' '}
+                <code className="tracking-wider text-[#17120F]">
+                  {ord.upi_utr || 'Waiting for customer UTR'}
+                </code>
               </p>
             </div>
             <span
@@ -217,51 +224,71 @@ function OrderCard({
                 ? 'Paid ✓'
                 : ord.payment_status === 'rejected'
                   ? 'Declined'
-                  : 'Check UPI App'}
+                  : isAwaitingUpi
+                    ? 'Unverified · Unpaid'
+                    : 'Unverified · Check Bank'}
             </span>
           </div>
 
           {isPendingUpi && (
-            <div className="mt-2.5 flex flex-wrap gap-2">
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() =>
-                  onRunAction(
-                    {
-                      action: 'update_order',
-                      orderId: ord.id,
-                      paymentStatus: 'paid',
-                      orderStatus: ord.order_status === 'new' ? 'accepted' : ord.order_status,
-                    },
-                    `UPI confirmed for ${ord.id}`,
-                    {
-                      label: 'Undo',
-                      payload: {
-                        action: 'update_order',
+            <div className="mt-2.5 space-y-2 border-t border-black/10 pt-2.5">
+              <p className="text-[11px] font-bold text-[#17120F]">
+                Enter amount &amp; UTR seen in your bank / UPI app:
+              </p>
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  placeholder={`₹ (${dueAmount})`}
+                  value={bankAmount}
+                  onChange={(e) => setBankAmount(e.target.value)}
+                  aria-label="Bank app amount received"
+                  className="min-h-[38px] rounded-[10px] bg-white px-2.5 text-xs font-extrabold text-[#17120F] ring-1 ring-black/15"
+                />
+                <input
+                  type="text"
+                  maxLength={22}
+                  placeholder="Bank app UTR"
+                  value={bankUtr}
+                  onChange={(e) =>
+                    setBankUtr(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))
+                  }
+                  aria-label="Bank app UTR number"
+                  className="min-h-[38px] rounded-[10px] bg-white px-2.5 text-xs font-extrabold tracking-wider text-[#17120F] ring-1 ring-black/15"
+                />
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={busy || !bankAmount || !bankUtr}
+                  onClick={() =>
+                    onRunAction(
+                      {
+                        action: 'verify_upi_payment',
                         orderId: ord.id,
-                        paymentStatus: 'pending_upi_verification',
-                        orderStatus: ord.order_status,
+                        enteredAmount: Number(bankAmount),
+                        enteredUtr: bankUtr,
                       },
-                      successMsg: `Reverted ${ord.id}`,
-                    },
-                    ord.id
-                  )
-                }
-                className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-full bg-emerald-600 px-3 text-xs font-extrabold text-white disabled:opacity-50"
-              >
-                <Check className="h-4 w-4" />
-                <span>Verify Paid</span>
-              </button>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => onStartReject(ord, 'upi')}
-                className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-full bg-red-600 px-3.5 text-xs font-extrabold text-white disabled:opacity-50"
-              >
-                <XCircle className="h-4 w-4" />
-                <span>Decline</span>
-              </button>
+                      `Bank UPI verified (₹${bankAmount}) for ${ord.id}`,
+                      null,
+                      ord.id
+                    )
+                  }
+                  className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-full bg-emerald-600 px-3 text-xs font-extrabold text-white disabled:opacity-45"
+                >
+                  <Check className="h-4 w-4" />
+                  <span>Confirm Bank Match</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => onStartReject(ord, 'upi')}
+                  className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-full bg-red-600 px-3.5 text-xs font-extrabold text-white disabled:opacity-50"
+                >
+                  <XCircle className="h-4 w-4" />
+                  <span>Decline</span>
+                </button>
+              </div>
             </div>
           )}
         </div>
@@ -278,26 +305,32 @@ function OrderCard({
       <div className="mt-3 flex flex-wrap gap-2 border-t border-black/8 pt-3">
         {ord.order_status === 'new' && (
           <>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() =>
-                onRunAction(
-                  { action: 'update_order', orderId: ord.id, orderStatus: 'preparing' },
-                  `${ord.id} moved to Preparing`,
-                  {
-                    label: 'Undo',
-                    payload: { action: 'update_order', orderId: ord.id, orderStatus: 'new' },
-                    successMsg: `Moved ${ord.id} back to New`,
-                  },
-                  ord.id
-                )
-              }
-              className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-full bg-emerald-600 px-4 text-xs font-extrabold text-white disabled:opacity-50"
-            >
-              <ChefHat className="h-4 w-4" />
-              <span>Accept &amp; Bake</span>
-            </button>
+            {isUnpaidUpi ? (
+              <span className="inline-flex min-h-[44px] flex-1 items-center justify-center rounded-full bg-amber-50 px-3 text-[11px] font-extrabold text-amber-900 ring-1 ring-amber-400/40">
+                Verify bank UPI before cooking
+              </span>
+            ) : (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() =>
+                  onRunAction(
+                    { action: 'update_order', orderId: ord.id, orderStatus: 'accepted' },
+                    `Confirmed counter order ${ord.id}`,
+                    {
+                      label: 'Undo',
+                      payload: { action: 'update_order', orderId: ord.id, orderStatus: 'new' },
+                      successMsg: `Moved ${ord.id} back to New`,
+                    },
+                    ord.id
+                  )
+                }
+                className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-full bg-emerald-600 px-4 text-xs font-extrabold text-white disabled:opacity-50"
+              >
+                <Check className="h-4 w-4" />
+                <span>Confirm Counter Order</span>
+              </button>
+            )}
             <button
               type="button"
               disabled={busy}
@@ -310,11 +343,44 @@ function OrderCard({
           </>
         )}
 
-        {(ord.order_status === 'accepted' || ord.order_status === 'preparing') && (
+        {ord.order_status === 'accepted' && (
           <>
             <button
               type="button"
+              disabled={busy || isUnpaidUpi}
+              onClick={() =>
+                onRunAction(
+                  { action: 'update_order', orderId: ord.id, orderStatus: 'preparing' },
+                  `${ord.id} moved to Baking`,
+                  {
+                    label: 'Undo',
+                    payload: { action: 'update_order', orderId: ord.id, orderStatus: 'accepted' },
+                    successMsg: `Moved ${ord.id} back to Confirmed`,
+                  },
+                  ord.id
+                )
+              }
+              className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-full bg-blue-600 px-4 text-xs font-extrabold text-white disabled:opacity-50"
+            >
+              <ChefHat className="h-4 w-4" />
+              <span>Start Baking / Prep</span>
+            </button>
+            <button
+              type="button"
               disabled={busy}
+              onClick={() => onStartReject(ord, 'order')}
+              className="inline-flex min-h-[44px] items-center justify-center gap-1 rounded-full bg-red-50 px-3.5 text-xs font-bold text-red-700 ring-1 ring-red-600/20 disabled:opacity-50"
+            >
+              <span>Reject</span>
+            </button>
+          </>
+        )}
+
+        {ord.order_status === 'preparing' && (
+          <>
+            <button
+              type="button"
+              disabled={busy || isUnpaidUpi}
               onClick={() =>
                 onRunAction(
                   { action: 'update_order', orderId: ord.id, orderStatus: 'ready' },
@@ -423,7 +489,9 @@ export default function AdminOrdersTab({
 
   const filteredList = useMemo(() => {
     if (orderFilter === 'pending_upi') {
-      return orders.filter((o) => o.payment_status === 'pending_upi_verification');
+      return orders.filter((o) =>
+        ['pending_upi_verification', 'awaiting_upi_payment'].includes(o.payment_status)
+      );
     }
     if (orderFilter === 'custom_cake') {
       return orders.filter((o) => o.order_mode === 'Custom Cake');

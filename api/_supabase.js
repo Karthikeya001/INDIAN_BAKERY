@@ -49,7 +49,6 @@ export function getSessionFromRequest(req) {
   const session = verifySession(token);
   if (!session) return null;
 
-  // Re-evaluate owner status against live OWNER_EMAIL on every API call
   return { ...session, isOwner: isOwnerEmail(session.email) };
 }
 
@@ -136,11 +135,9 @@ export function haversineKm(lat1, lng1, lat2, lng2) {
 }
 
 /**
- * Computes exact customer ordering rules server-side:
- * - Table QR dine-in: COD/Counter pay + UPI allowed (except custom cakes always require UPI prepay)
- * - <= cod_radius_km (5 km): COD + Pickup + Delivery allowed (except Custom Cake always requires prepay)
- * - 5..15 km or GPS denied: COD blocked -> UPI + UTR Prepay required
- * - > 15 km: Delivery blocked -> Counter Pickup / Custom Cake only with UPI + UTR Prepay
+ * Payment & Location Policy:
+ * - Dine-In & Counter Pickup: paid at the counter (GPS & table QR recorded as claims only).
+ * - 5km Delivery & Custom Cake: advance UPI payment required before cooking/dispatch.
  */
 export function evaluateZoneRules({
   orderMode,
@@ -152,7 +149,9 @@ export function evaluateZoneRules({
 }) {
   const codRadius = Number(settings?.cod_radius_km ?? 5);
   const prepayRadius = Number(settings?.prepay_radius_km ?? 15);
+  const isDelivery = orderMode === '5km Delivery';
   const isCustomCake = orderMode === 'Custom Cake';
+  const isCounterMode = orderMode === 'Dine-In' || orderMode === 'Counter Pickup';
   const deliveryEnabled = Boolean(settings?.delivery_enabled ?? true);
 
   const hasValidGps =
@@ -169,16 +168,33 @@ export function evaluateZoneRules({
     ? haversineKm(Number(settings.shop_lat), Number(settings.shop_lng), gpsLat, gpsLng)
     : null;
 
-  // Table QR COD requires either a server-signed QR token or GPS inside the local COD radius
-  const inShopByGps = distanceKm !== null && distanceKm <= codRadius;
-  if (viaTableQr && orderMode === 'Dine-In' && (tableVerified || inShopByGps)) {
+  if (orderMode === 'Dine-In' && viaTableQr) {
     return {
       zone: 'table_qr',
       distanceKm: distanceKm ?? 0,
       codAllowed: true,
-      deliveryAllowed: true,
+      deliveryAllowed: false,
       prepayRequired: false,
-      label: 'In-Shop Table QR · Instant Counter Order',
+      claimedTableQr: true,
+      tableSignatureValid: Boolean(tableVerified),
+      label: tableVerified
+        ? 'Table QR Claimed (signed link) · Pay at Counter after staff confirm'
+        : 'Table QR Claimed · Pay at Counter after staff confirm',
+    };
+  }
+
+  if (isCounterMode) {
+    return {
+      zone: distanceKm !== null && distanceKm <= codRadius ? 'local_cod' : 'counter_pickup',
+      distanceKm,
+      codAllowed: true,
+      deliveryAllowed: false,
+      prepayRequired: false,
+      claimedTableQr: false,
+      label:
+        distanceKm !== null
+          ? `GPS Claim (${distanceKm} km) · Pay at Counter after staff confirm`
+          : 'Counter Order · Pay at Counter after staff confirm',
     };
   }
 
@@ -189,20 +205,10 @@ export function evaluateZoneRules({
       codAllowed: false,
       deliveryAllowed: false,
       prepayRequired: true,
-      label: 'Location not shared · Share GPS for delivery, or UPI Prepay for Counter Pickup / Custom Cake',
-    };
-  }
-
-  if (distanceKm <= codRadius) {
-    return {
-      zone: 'local_cod',
-      distanceKm,
-      codAllowed: !isCustomCake,
-      deliveryAllowed: deliveryEnabled && !isCustomCake,
-      prepayRequired: isCustomCake,
+      claimedTableQr: false,
       label: isCustomCake
-        ? `Within ${codRadius} km (${distanceKm} km) · Custom Cake advance via UPI required`
-        : `Within ${codRadius} km (${distanceKm} km) · COD & Pickup Unlocked`,
+        ? 'Custom Cake Pre-Order · Advance UPI required'
+        : 'Location not shared · Share GPS for delivery, or switch to Counter Pickup',
     };
   }
 
@@ -213,7 +219,10 @@ export function evaluateZoneRules({
       codAllowed: false,
       deliveryAllowed: deliveryEnabled && !isCustomCake,
       prepayRequired: true,
-      label: `${distanceKm} km away (${codRadius}–${prepayRadius} km zone) · UPI Prepay required`,
+      claimedTableQr: false,
+      label: isCustomCake
+        ? `GPS Claim (${distanceKm} km) · Custom Cake advance via UPI required`
+        : `GPS Claim (${distanceKm} km · max ${prepayRadius} km) · Advance UPI required`,
     };
   }
 
@@ -223,7 +232,8 @@ export function evaluateZoneRules({
     codAllowed: false,
     deliveryAllowed: false,
     prepayRequired: true,
-    label: `${distanceKm} km away (> ${prepayRadius} km) · Delivery unavailable; Prepay for Local Pickup/Gift only`,
+    claimedTableQr: false,
+    label: `GPS Claim (${distanceKm} km > ${prepayRadius} km) · Delivery unavailable; use Counter Pickup`,
   };
 }
 

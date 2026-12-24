@@ -17,20 +17,6 @@ export default async function handler(req, res) {
     });
   }
 
-  // Rate-limit: max 5 feedback notes per hour per verified Google account
-  const sinceIso = new Date(Date.now() - 60 * 60 * 1000).toISOString();
-  const { count: recentCount } = await sb
-    .from('feedback')
-    .select('id', { count: 'exact', head: true })
-    .eq('customer_sub', user.sub)
-    .gte('created_at', sinceIso);
-
-  if ((recentCount || 0) >= 5) {
-    return res.status(429).json({
-      error: 'Too many feedback submissions in a short time. Please try again later.',
-    });
-  }
-
   let body = {};
   try {
     body = typeof req.body === 'string' ? JSON.parse(req.body) : req.body || {};
@@ -52,18 +38,25 @@ export default async function handler(req, res) {
   const customerName = String(body.name || user.name || 'Local Customer').trim().slice(0, 60);
   const orderId = String(body.orderId || '').trim().slice(0, 40);
 
-  const { error } = await sb.from('feedback').insert({
-    customer_sub: user.sub,
-    customer_name: customerName,
-    customer_email: user.email,
-    rating,
-    category,
-    message,
-    order_id: orderId,
+  const { data: rpcData, error: rpcErr } = await sb.rpc('submit_feedback_atomic', {
+    p_customer_sub: user.sub,
+    p_customer_name: customerName,
+    p_customer_email: user.email,
+    p_rating: rating,
+    p_category: category,
+    p_message: message,
+    p_order_id: orderId,
+    p_max_per_hour: 5,
   });
 
-  if (error) {
+  if (rpcErr) {
     return res.status(500).json({ error: 'Could not send private note right now.' });
+  }
+
+  if (rpcData?.status === 'rate_limited') {
+    return res.status(429).json({
+      error: 'Too many feedback submissions in a short time. Please try again later.',
+    });
   }
 
   return res.status(201).json({ ok: true });

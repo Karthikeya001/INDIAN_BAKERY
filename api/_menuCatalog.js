@@ -7,6 +7,25 @@ export const CUSTOM_CAKE_WEIGHTS = [
   { id: 'two', label: '2 Kg+ Tier', est: 1450 },
 ];
 
+export const CUSTOM_CAKE_SLOTS = [
+  { label: 'Morning (11 AM – 2 PM)', cutoffMinutes: 14 * 60 },
+  { label: 'Afternoon (2 PM – 5 PM)', cutoffMinutes: 17 * 60 },
+  { label: 'Evening (5 PM – 8 PM)', cutoffMinutes: 20 * 60 },
+  { label: 'Late Night (8 PM – 11:30 PM)', cutoffMinutes: 23 * 60 + 30 },
+];
+
+function normalizeSizes(rawSizes, fallbackPrice) {
+  if (!Array.isArray(rawSizes) || rawSizes.length === 0) {
+    return [{ id: 'std', label: 'Regular', detail: `₹${fallbackPrice}`, price: fallbackPrice }];
+  }
+  return rawSizes.map((s) => ({
+    id: s.id || 'std',
+    label: s.label,
+    detail: s.detail || '',
+    price: Math.max(10, Math.round(Number(s.price ?? fallbackPrice))),
+  }));
+}
+
 export function buildCanonicalCatalog() {
   const byId = new Map();
 
@@ -29,7 +48,7 @@ export function buildCanonicalCatalog() {
       is_hidden: false,
       is_deleted: false,
       is_custom: false,
-      sizes: p.sizes || [{ id: 'std', label: 'Regular', delta: 0 }],
+      sizes: normalizeSizes(p.sizes, p.price),
       variants: p.variants || ['Classic'],
     });
   }
@@ -53,7 +72,7 @@ export function buildCanonicalCatalog() {
       is_hidden: false,
       is_deleted: false,
       is_custom: false,
-      sizes: [{ id: 'combo', label: 'Combo Pack', delta: 0 }],
+      sizes: [{ id: 'combo', label: 'Combo Pack', detail: `₹${c.price}`, price: c.price }],
       variants: ['Counter Special'],
     });
   }
@@ -79,7 +98,7 @@ export function buildCanonicalCatalog() {
           is_hidden: false,
           is_deleted: false,
           is_custom: false,
-          sizes: [{ id: 'std', label: 'Counter Standard', delta: 0 }],
+          sizes: [{ id: 'std', label: 'Counter Standard', detail: `₹${item.price}`, price: item.price }],
           variants: item.veg ? ['Eggless', 'Classic'] : ['Classic'],
         });
       }
@@ -94,7 +113,7 @@ export const CANONICAL_CATALOG = buildCanonicalCatalog();
 export async function getLiveMenuMap(sb) {
   const merged = new Map();
   for (const [id, item] of CANONICAL_CATALOG.entries()) {
-    merged.set(id, { ...item });
+    merged.set(id, { ...item, sizes: item.sizes.map((s) => ({ ...s })) });
   }
 
   if (!sb) return merged;
@@ -103,7 +122,6 @@ export async function getLiveMenuMap(sb) {
   if (error) return merged;
 
   if (!rows || rows.length === 0) {
-    // Seed canonical catalog cleanly on first DB hit
     const seedRows = Array.from(CANONICAL_CATALOG.values()).map((it) => ({
       id: it.id,
       name: it.name,
@@ -123,12 +141,29 @@ export async function getLiveMenuMap(sb) {
 
   for (const row of rows) {
     const isKnown = CANONICAL_CATALOG.has(row.id);
+    const rowPrice = Math.max(10, Math.round(Number(row.price)));
+    const sizePrices =
+      row.size_prices && typeof row.size_prices === 'object' ? row.size_prices : {};
+
     const base = merged.get(row.id) || {
       id: row.id,
-      sizes: [{ id: 'std', label: 'Regular', delta: 0 }],
+      sizes: [{ id: 'std', label: 'Regular', detail: `₹${rowPrice}`, price: rowPrice }],
       variants: row.veg ? ['Eggless', 'Classic'] : ['Classic'],
       is_custom: !isKnown,
     };
+
+    const nextSizes = base.sizes.map((sz, idx) => {
+      const explicit = Number(sizePrices[sz.label]);
+      if (Number.isFinite(explicit) && explicit >= 10) {
+        return { ...sz, price: Math.round(explicit) };
+      }
+      // Primary size follows the row's base price; secondary sizes keep their fixed catalog prices!
+      if (idx === 0) {
+        return { ...sz, price: rowPrice };
+      }
+      return { ...sz, price: Math.max(10, Math.round(Number(sz.price ?? rowPrice))) };
+    });
+
     merged.set(row.id, {
       ...base,
       name: row.name,
@@ -137,7 +172,7 @@ export async function getLiveMenuMap(sb) {
       description: row.description ?? base.description ?? '',
       badge: row.badge || base.badge || 'Fresh Counter',
       image_url: row.image_url || base.image_url || '',
-      price: Number(row.price),
+      price: rowPrice,
       swiggy_price: row.swiggy_price ? Number(row.swiggy_price) : null,
       veg: Boolean(row.veg),
       eggless_option: Boolean(row.eggless_option),
@@ -147,10 +182,10 @@ export async function getLiveMenuMap(sb) {
       is_hidden: Boolean(row.is_hidden),
       is_deleted: Boolean(row.is_deleted),
       is_custom: !isKnown,
+      sizes: nextSizes,
     });
   }
 
-  // Also merge active scheduled combo offers into checkout catalog so dynamic combos are orderable server-side
   try {
     const { data: comboOffers } = await sb
       .from('offers')
@@ -164,7 +199,8 @@ export async function getLiveMenuMap(sb) {
         const startsOk = !off.starts_at || new Date(off.starts_at).getTime() <= nowMs;
         const endsOk = !off.ends_at || new Date(off.ends_at).getTime() >= nowMs;
         if (!startsOk || !endsOk) continue;
-        if (!Number.isInteger(Number(off.price)) || Number(off.price) < 10) continue;
+        const comboPrice = Number(off.price);
+        if (!Number.isInteger(comboPrice) || comboPrice < 10) continue;
         merged.set(off.id, {
           id: off.id,
           name: off.title,
@@ -173,7 +209,7 @@ export async function getLiveMenuMap(sb) {
           description: off.subtitle || '',
           badge: off.badge_text || 'Offer',
           image_url: off.image_url || '',
-          price: Number(off.price),
+          price: comboPrice,
           veg: Boolean(off.veg),
           eggless_option: false,
           bestseller: true,
@@ -182,7 +218,7 @@ export async function getLiveMenuMap(sb) {
           is_hidden: false,
           is_deleted: false,
           is_custom: true,
-          sizes: [{ id: 'combo', label: 'Combo Pack', delta: 0 }],
+          sizes: [{ id: 'combo', label: 'Combo Pack', detail: `₹${comboPrice}`, price: comboPrice }],
           variants: ['Counter Special'],
         });
       }
@@ -221,24 +257,28 @@ export function resolveServerCartItems(rawItems, liveMenuMap) {
       return { error: `"${catalogItem.name}" is currently unavailable or Sold Out.` };
     }
 
-    const sizeLabel = String(raw.selectedSize || '').slice(0, 50);
-    const matchedSize =
-      catalogItem.sizes.find((s) => s.label === sizeLabel) || catalogItem.sizes[0];
+    const sizeLabel = String(raw.selectedSize || '').trim().slice(0, 50);
+    const matchedSize = catalogItem.sizes.find((s) => s.label === sizeLabel);
+    if (!matchedSize) {
+      return { error: `Invalid portion/size "${sizeLabel || 'missing'}" for "${catalogItem.name}".` };
+    }
 
-    const allowedVariants = Array.isArray(catalogItem.variants) && catalogItem.variants.length > 0
-      ? catalogItem.variants
-      : ['Classic'];
+    const allowedVariants =
+      Array.isArray(catalogItem.variants) && catalogItem.variants.length > 0
+        ? catalogItem.variants
+        : ['Classic'];
     const rawVariant = String(raw.selectedVariant || '').trim().slice(0, 50);
-    const variant =
-      allowedVariants.find((v) => v.toLowerCase() === rawVariant.toLowerCase()) ||
-      allowedVariants[0];
+    const variant = allowedVariants.find((v) => v.toLowerCase() === rawVariant.toLowerCase());
+    if (!variant) {
+      return { error: `Invalid option "${rawVariant || 'missing'}" for "${catalogItem.name}".` };
+    }
 
     const note = String(raw.personalNote || '').trim().slice(0, 120);
     if (/eggless/i.test(variant) || /eggless/i.test(note) || /eggless/i.test(catalogItem.name)) {
       hasEggless = true;
     }
 
-    const unitPrice = Math.max(10, catalogItem.price + Number(matchedSize?.delta || 0));
+    const unitPrice = Math.max(10, Math.round(Number(matchedSize.price)));
     const lineTotal = unitPrice * qty;
     subtotal += lineTotal;
 
@@ -248,8 +288,8 @@ export function resolveServerCartItems(rawItems, liveMenuMap) {
       qty,
       unitPrice,
       lineTotal,
-      veg: catalogItem.veg,
-      selectedSize: matchedSize?.label || 'Regular',
+      veg: Boolean(catalogItem.veg),
+      selectedSize: matchedSize.label,
       selectedVariant: variant,
       personalNote: note,
     });

@@ -39,6 +39,7 @@ export default async function handler(req, res) {
           badge: item.badge || '',
           imageUrl: item.image_url || '',
           price: item.price,
+          sizes: item.sizes || [],
           veg: Boolean(item.veg),
           egglessOption: Boolean(item.eggless_option),
           inStock: Boolean(item.in_stock),
@@ -181,16 +182,30 @@ export default async function handler(req, res) {
     const user = getSessionFromRequest(req);
     const productId = String(body.productId || '').slice(0, 80);
     const tableCode = String(body.tableCode || '').slice(0, 20);
+    const rawIp =
+      req.headers?.['x-forwarded-for'] ||
+      req.headers?.['x-real-ip'] ||
+      req.socket?.remoteAddress ||
+      'unknown';
+    const ip = String(rawIp).split(',')[0].trim().slice(0, 64) || 'unknown';
+    const bucketKey = user?.sub ? `analytics:u:${user.sub}` : `analytics:ip:${ip}`;
 
-    await sb.from('analytics_events').insert({
-      event_type: eventType,
-      product_id: productId,
-      table_code: tableCode,
-      customer_sub: user?.sub || '',
-      metadata: {
-        source: String(body.source || '').slice(0, 40),
-      },
+    const { data: rpcData, error: rpcErr } = await sb.rpc('track_analytics_event_atomic', {
+      p_bucket_key: bucketKey,
+      p_event_type: eventType,
+      p_product_id: productId,
+      p_table_code: tableCode,
+      p_customer_sub: user?.sub || '',
+      p_source: String(body.source || '').slice(0, 40),
+      p_limit: 30,
     });
+
+    if (rpcErr) {
+      return res.status(500).json({ error: 'Could not log telemetry event.' });
+    }
+    if (rpcData?.allowed === false) {
+      return res.status(429).json({ error: 'Too many analytics requests.' });
+    }
 
     return res.status(200).json({ ok: true });
   }

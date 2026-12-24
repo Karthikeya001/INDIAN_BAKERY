@@ -87,7 +87,7 @@ export default function AdminHomeTab({
           kind: 'upi',
           order: ord,
         });
-      } else if (ord.order_status === 'new') {
+      } else if (ord.order_status === 'new' && ord.payment_method !== 'UPI_UTR') {
         list.push({
           id: `new-${ord.id}`,
           priority: 1,
@@ -440,10 +440,10 @@ export default function AdminHomeTab({
                     key={entry.id}
                     className="rounded-[20px] border-2 border-[#F2B400] bg-[#FFFDF5] p-4"
                   >
-                    <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
                         <span className="inline-flex items-center gap-1 rounded-full bg-[#F2B400] px-2.5 py-0.5 text-[10px] font-extrabold text-[#17120F] uppercase">
-                          <Sparkles className="h-3 w-3" /> Verify UPI Payment
+                          <Sparkles className="h-3 w-3" /> Unverified UPI · Enter Bank Match
                         </span>
                         <p className="mt-1.5 text-sm font-extrabold text-[#17120F]">
                           {ord.customer_name} · ₹{due}
@@ -452,72 +452,18 @@ export default function AdminHomeTab({
                           </span>
                         </p>
                         <p className="mt-0.5 text-xs font-bold text-[#A05D29]">
-                          UTR: <code className="tracking-wider">{ord.upi_utr}</code> ·{' '}
+                          Customer UTR: <code className="tracking-wider">{ord.upi_utr}</code> ·{' '}
                           {ord.order_mode}
                         </p>
                       </div>
-                      <div className="flex flex-wrap gap-2">
-                        <button
-                          type="button"
-                          disabled={savingKey === ord.id}
-                          onClick={() =>
-                            onRunAction(
-                              {
-                                action: 'update_order',
-                                orderId: ord.id,
-                                paymentStatus: 'paid',
-                                orderStatus: ord.order_status === 'new' ? 'accepted' : ord.order_status,
-                              },
-                              `Verified ₹${due} UPI for ${ord.id}`,
-                              {
-                                label: 'Undo Verify',
-                                payload: {
-                                  action: 'update_order',
-                                  orderId: ord.id,
-                                  paymentStatus: 'pending_upi_verification',
-                                  orderStatus: ord.order_status,
-                                },
-                                successMsg: `Reverted ${ord.id} back to pending UPI`,
-                              },
-                              ord.id
-                            )
-                          }
-                          className="inline-flex min-h-[42px] items-center gap-1.5 rounded-full bg-emerald-600 px-4 text-xs font-extrabold text-white shadow-sm hover:bg-emerald-700"
-                        >
-                          <Check className="h-4 w-4" />
-                          <span>Confirm Paid</span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={savingKey === ord.id}
-                          onClick={() =>
-                            onRunAction(
-                              {
-                                action: 'update_order',
-                                orderId: ord.id,
-                                paymentStatus: 'rejected',
-                                orderStatus: 'cancelled',
-                              },
-                              `Rejected UTR for ${ord.id}`,
-                              {
-                                label: 'Undo Reject',
-                                payload: {
-                                  action: 'update_order',
-                                  orderId: ord.id,
-                                  paymentStatus: 'pending_upi_verification',
-                                  orderStatus: ord.order_status,
-                                },
-                                successMsg: `Restored ${ord.id}`,
-                              },
-                              ord.id
-                            )
-                          }
-                          className="inline-flex min-h-[42px] items-center gap-1.5 rounded-full bg-red-600 px-3.5 text-xs font-extrabold text-white"
-                        >
-                          <XCircle className="h-4 w-4" />
-                          <span>Decline</span>
-                        </button>
-                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onJumpOrders('pending_upi')}
+                        className="inline-flex min-h-[42px] items-center gap-1.5 rounded-full bg-[#17120F] px-4 text-xs font-extrabold text-[#F2B400] hover:opacity-90"
+                      >
+                        <span>Open Bank Check</span>
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      </button>
                     </div>
                   </div>
                 );

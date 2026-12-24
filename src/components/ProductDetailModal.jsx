@@ -75,7 +75,7 @@ export default function ProductDetailModal({
   });
 
   const selectedSize = product.sizes[selectedSizeIdx] || product.sizes[0];
-  const liveTotal = Math.max(20, product.price + (selectedSize?.delta || 0));
+  const liveTotal = Math.max(10, Math.round(Number(selectedSize?.price ?? product.price)));
 
   const chartData = useMemo(() => {
     const values = chartRange === 'Week' ? product.weeklyOrders : product.monthlyOrders;
@@ -285,7 +285,7 @@ export default function ProductDetailModal({
               <div className="grid grid-cols-3 gap-2">
                 {product.sizes.map((sz, idx) => {
                   const selected = idx === selectedSizeIdx;
-                  const priceForSize = Math.max(20, product.price + sz.delta);
+                  const priceForSize = Math.max(10, Math.round(Number(sz?.price ?? product.price)));
                   return (
                     <motion.button
                       key={sz.id}

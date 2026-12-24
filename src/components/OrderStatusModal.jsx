@@ -14,10 +14,11 @@ import {
 import { STORE_INFO } from '../data/bakeryData';
 import { EASE_OUT, PRESS_TAP } from '../utils/motion';
 import { resolveStoreMeta } from '../utils/storeDisplay';
+import UpiQrCard from './UpiQrCard';
 
 const STATUS_BADGES = {
   new: { label: 'Received by Counter', cls: 'bg-amber-500/20 text-amber-800' },
-  accepted: { label: 'Order Accepted', cls: 'bg-blue-500/20 text-blue-800' },
+  accepted: { label: 'Confirmed by Counter', cls: 'bg-blue-500/20 text-blue-800' },
   preparing: { label: 'Baking / Packing', cls: 'bg-purple-500/20 text-purple-800' },
   ready: { label: 'Ready for Pickup / Dispatch', cls: 'bg-emerald-500/20 text-emerald-800' },
   completed: { label: 'Completed', cls: 'bg-emerald-600 text-white' },
@@ -26,8 +27,9 @@ const STATUS_BADGES = {
 
 const PAY_BADGES = {
   paid: { label: 'UPI Verified & Paid', cls: 'bg-emerald-500/20 text-emerald-800' },
-  pending_upi_verification: { label: 'UTR Checking at Counter', cls: 'bg-amber-500/20 text-amber-800' },
-  unpaid_cod: { label: 'COD / Pay at Counter', cls: 'bg-neutral-500/15 text-[var(--ink)]' },
+  awaiting_upi_payment: { label: 'Awaiting UPI Payment', cls: 'bg-amber-500/20 text-amber-800' },
+  pending_upi_verification: { label: 'UTR Unverified · Checking Bank', cls: 'bg-amber-500/20 text-amber-800' },
+  unpaid_cod: { label: 'Pay at Counter', cls: 'bg-neutral-500/15 text-[var(--ink)]' },
   rejected: { label: 'UTR Not Matched', cls: 'bg-red-500/20 text-red-700' },
 };
 
@@ -36,6 +38,37 @@ export default function OrderStatusModal({ user, storeSettings, onRequireSignIn,
   const meta = resolveStoreMeta(storeSettings);
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [utrDrafts, setUtrDrafts] = useState({});
+  const [utrBusyId, setUtrBusyId] = useState('');
+  const [utrErrorMap, setUtrErrorMap] = useState({});
+
+  const submitOrderUtr = async (ord) => {
+    const cleanUtr = String(utrDrafts[ord.id] || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (!/^[A-Z0-9]{10,22}$/.test(cleanUtr)) {
+      setUtrErrorMap((m) => ({ ...m, [ord.id]: 'Enter a valid 10–22 character UTR number.' }));
+      return;
+    }
+    setUtrBusyId(ord.id);
+    setUtrErrorMap((m) => ({ ...m, [ord.id]: '' }));
+    try {
+      const res = await fetch('/api/orders', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ action: 'submit_utr', orderId: ord.id, upiUtr: cleanUtr }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.order) {
+        setUtrErrorMap((m) => ({ ...m, [ord.id]: data.error || 'Could not submit UTR.' }));
+        return;
+      }
+      setOrders((prev) => prev.map((o) => (o.id === ord.id ? data.order : o)));
+    } catch {
+      setUtrErrorMap((m) => ({ ...m, [ord.id]: 'Network error submitting UTR.' }));
+    } finally {
+      setUtrBusyId('');
+    }
+  };
 
   // Private feedback form ("Tell the owner privately" — available to everyone)
   const [rating, setRating] = useState(5);
@@ -225,6 +258,32 @@ export default function OrderStatusModal({ user, storeSettings, onRequireSignIn,
                       Counter Note: {ord.reject_reason}
                     </p>
                   )}
+
+                  {ord.payment_method === 'UPI_UTR' &&
+                    ord.order_status !== 'cancelled' &&
+                    ['awaiting_upi_payment', 'rejected'].includes(ord.payment_status) && (
+                      <div className="mt-3 space-y-2 border-t border-black/8 pt-3">
+                        <UpiQrCard
+                          upiId={storeSettings?.upiId}
+                          upiName={storeSettings?.upiName}
+                          amount={ord.advance_due > 0 ? ord.advance_due : ord.subtotal}
+                          note={`IB ${ord.id}`}
+                          utr={utrDrafts[ord.id] || ''}
+                          onUtrChange={(v) => setUtrDrafts((d) => ({ ...d, [ord.id]: v }))}
+                        />
+                        {utrErrorMap[ord.id] && (
+                          <p className="text-xs font-bold text-red-600">{utrErrorMap[ord.id]}</p>
+                        )}
+                        <button
+                          type="button"
+                          disabled={utrBusyId === ord.id}
+                          onClick={() => submitOrderUtr(ord)}
+                          className="min-h-[40px] w-full rounded-full bg-emerald-600 px-4 text-xs font-bold text-white disabled:opacity-50"
+                        >
+                          {utrBusyId === ord.id ? 'Submitting UTR...' : 'Submit UTR for Counter Check'}
+                        </button>
+                      </div>
+                    )}
                 </div>
               );
             })}

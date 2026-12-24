@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { CANONICAL_CATALOG, getLiveMenuMap } from './_menuCatalog.js';
+import { verifyManualUpiPayment } from './_payments.js';
 import { normalizeTableCode, signTableToken } from './_session.js';
 import {
   getIstStoreStatus,
@@ -215,6 +216,17 @@ export default async function handler(req, res) {
       if (!orderId) {
         return res.status(400).json({ error: 'Missing order ID.' });
       }
+
+      const { data: existingOrder } = await sb
+        .from('orders')
+        .select('*')
+        .eq('id', orderId)
+        .maybeSingle();
+
+      if (!existingOrder) {
+        return res.status(404).json({ error: 'Order not found.' });
+      }
+
       const patch = { updated_at: new Date().toISOString() };
       if (
         ['new', 'accepted', 'preparing', 'ready', 'completed', 'cancelled'].includes(
@@ -224,10 +236,39 @@ export default async function handler(req, res) {
         patch.order_status = body.orderStatus;
       }
       if (
-        ['unpaid_cod', 'pending_upi_verification', 'paid', 'rejected'].includes(body.paymentStatus)
+        ['unpaid_cod', 'awaiting_upi_payment', 'pending_upi_verification', 'paid', 'rejected'].includes(
+          body.paymentStatus
+        )
       ) {
+        if (body.paymentStatus === 'paid' && existingOrder.payment_method === 'UPI_UTR') {
+          return res.status(400).json({
+            error: 'Use Bank App Verification (enter both ₹ amount and UTR) to mark a UPI order paid.',
+          });
+        }
         patch.payment_status = body.paymentStatus;
       }
+
+      const targetStatus = patch.order_status || existingOrder.order_status;
+      const effectivePayStatus = patch.payment_status || existingOrder.payment_status;
+
+      // Rule 11: No unpaid UPI order may cook or complete; new counter orders must be confirmed first
+      if (['preparing', 'ready', 'completed'].includes(targetStatus)) {
+        if (existingOrder.payment_method === 'UPI_UTR' && effectivePayStatus !== 'paid') {
+          return res.status(400).json({
+            error: 'Cannot cook or complete an unpaid UPI order until bank payment is verified.',
+          });
+        }
+        if (
+          existingOrder.payment_method === 'COD' &&
+          existingOrder.order_status === 'new' &&
+          targetStatus === 'preparing'
+        ) {
+          return res.status(400).json({
+            error: 'Confirm this counter order before moving it to the kitchen.',
+          });
+        }
+      }
+
       if (body.rejectReason !== undefined) {
         patch.reject_reason = String(body.rejectReason || '').trim().slice(0, 160);
       } else if (patch.order_status && patch.order_status !== 'cancelled') {
@@ -282,6 +323,64 @@ export default async function handler(req, res) {
         owner.email,
         'update_order',
         `Order ${orderId}: ${[patch.order_status, patch.payment_status].filter(Boolean).join(' · ')}`
+      );
+      return res.status(200).json({ order: data });
+    }
+
+    if (action === 'verify_upi_payment') {
+      const orderId = String(body.orderId || '').trim().slice(0, 40);
+      if (!orderId) {
+        return res.status(400).json({ error: 'Missing order ID.' });
+      }
+      const { data: existingOrder } = await sb
+        .from('orders')
+        .select('*')
+        .eq('id', orderId)
+        .maybeSingle();
+
+      if (!existingOrder) {
+        return res.status(404).json({ error: 'Order not found.' });
+      }
+
+      const check = verifyManualUpiPayment({
+        order: existingOrder,
+        enteredAmount: body.enteredAmount,
+        enteredUtr: body.enteredUtr,
+        actorEmail: owner.email,
+      });
+
+      if (!check.ok) {
+        return res.status(400).json({ error: check.error });
+      }
+
+      let { data, error } = await sb
+        .from('orders')
+        .update(check.patch)
+        .eq('id', orderId)
+        .select()
+        .single();
+
+      // Safe fallback if v4 audit columns haven't been added via supabase_upgrade_v4.sql yet
+      if (error) {
+        ({ data, error } = await sb
+          .from('orders')
+          .update({
+            payment_status: check.patch.payment_status,
+            order_status: check.patch.order_status,
+            updated_at: check.patch.updated_at,
+          })
+          .eq('id', orderId)
+          .select()
+          .single());
+      }
+
+      if (error) return res.status(400).json({ error: 'Could not verify UPI payment.' });
+
+      await logOwnerActivity(
+        sb,
+        owner.email,
+        'verify_upi_payment',
+        `Verified ₹${check.patch.verified_amount} (UTR ${check.patch.verified_utr}) for ${orderId}`
       );
       return res.status(200).json({ order: data });
     }

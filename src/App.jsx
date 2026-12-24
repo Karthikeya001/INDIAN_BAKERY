@@ -20,6 +20,7 @@ import {
 import { CATEGORIES, PRODUCTS, REAL_COMBOS, STORE_INFO } from './data/bakeryData';
 import { EASE_OUT, PRESS_TAP } from './utils/motion';
 import { getStoreOpenStatus } from './utils/hours';
+import { reconcileSavedCart } from './utils/cartSync';
 import { fetchMenuWithSheetFallback } from './utils/sheetMenu';
 import { resolveStoreMeta } from './utils/storeDisplay';
 import LoadingSkeleton from './components/LoadingSkeleton';
@@ -327,6 +328,13 @@ export default function App() {
           veg: ov.veg !== undefined ? Boolean(ov.veg) : p.veg,
           egglessOption: ov.egglessOption !== undefined ? Boolean(ov.egglessOption) : p.egglessOption,
           price: ov.price ?? p.price,
+          sizes: (p.sizes || []).map((sz, idx) => {
+            const ovSz = Array.isArray(ov.sizes) ? ov.sizes.find((s) => s.label === sz.label) : null;
+            if (ovSz && Number.isFinite(Number(ovSz.price))) {
+              return { ...sz, price: Number(ovSz.price) };
+            }
+            return idx === 0 && ov.price !== undefined ? { ...sz, price: Number(ov.price) } : sz;
+          }),
           inStock: ov.inStock ?? p.inStock,
           bestseller: ov.bestseller ?? p.bestseller,
           sceneImage: nextImg,
@@ -362,7 +370,7 @@ export default function App() {
           ingredients: [],
           ingredientList: ['Freshly prepared at Indian Bakery counter'],
           dietaryNote: c.egglessOption ? 'Eggless preparation available.' : 'Counter fresh batch.',
-          sizes: [{ id: 'std', label: 'Regular', detail: `₹${c.price}`, delta: 0 }],
+          sizes: [{ id: 'std', label: 'Regular', detail: `₹${c.price}`, price: Number(c.price) }],
           variants: c.veg ? (c.egglessOption ? ['Eggless', 'Classic'] : ['Classic']) : ['Classic'],
         };
       });
@@ -401,6 +409,20 @@ export default function App() {
       // Ignore storage quota issues
     }
   }, [cart]);
+
+  // Rule 5: Refresh saved cart prices/names/stock whenever live catalog updates
+  useEffect(() => {
+    if (Object.keys(menuOverrides).length === 0 && customMenuItems.length === 0) return;
+    setCart((prev) => {
+      const { nextCart, changed } = reconcileSavedCart(
+        prev,
+        menuProducts,
+        menuOverrides,
+        customMenuItems
+      );
+      return changed ? nextCart : prev;
+    });
+  }, [menuProducts, menuOverrides, customMenuItems]);
 
   useEffect(() => {
     const onScroll = () => {

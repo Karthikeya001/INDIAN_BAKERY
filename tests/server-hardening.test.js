@@ -83,7 +83,9 @@ function installSupabaseFetchMock(opts = {}) {
 
   globalThis.fetch = async (input, init = {}) => {
     const url = new URL(typeof input === 'string' ? input : input.url);
-    const table = url.pathname.split('/').pop();
+    const parts = url.pathname.split('/').filter(Boolean);
+    const isRpc = parts.includes('rpc');
+    const table = parts[parts.length - 1];
     const method = (init.method || 'GET').toUpperCase();
     const reqHeaders = new Headers(init.headers || {});
     const accept = reqHeaders.get('accept') || '';
@@ -96,6 +98,49 @@ function installSupabaseFetchMock(opts = {}) {
         status,
         headers: { 'Content-Type': 'application/json', ...extraHeaders },
       });
+
+    if (isRpc && table === 'create_order_atomic') {
+      if (opts.failOrderInsert) {
+        return jsonRes({ message: 'Simulated DB insert error' }, 500);
+      }
+      const newOrder = {
+        id: body.p_order_id,
+        customer_sub: body.p_customer_sub,
+        customer_name: body.p_customer_name,
+        customer_email: body.p_customer_email,
+        customer_phone: body.p_customer_phone,
+        order_mode: body.p_order_mode,
+        table_number: body.p_table_number || '',
+        delivery_address: body.p_delivery_address || '',
+        notes: body.p_notes || '',
+        items: body.p_items || [],
+        subtotal: body.p_subtotal,
+        advance_due: body.p_advance_due,
+        payment_method: body.p_payment_method,
+        upi_utr: body.p_upi_utr || '',
+        payment_status: body.p_payment_status,
+        order_status: 'new',
+        idempotency_key: body.p_idempotency_key || '',
+        location_zone: body.p_location_zone,
+        claimed_via_table_qr: Boolean(body.p_claimed_via_table_qr),
+        location_claim: body.p_location_claim || '',
+        created_at: new Date().toISOString(),
+      };
+      db.orders.push(newOrder);
+      return jsonRes({ status: 'created', order: newOrder });
+    }
+
+    if (isRpc && table === 'submit_feedback_atomic') {
+      if ((opts.recentFeedbackCount ?? 0) >= 5) {
+        return jsonRes({ status: 'rate_limited' });
+      }
+      db.feedback.push({
+        customer_sub: body.p_customer_sub,
+        message: body.p_message,
+        rating: body.p_rating,
+      });
+      return jsonRes({ status: 'created' });
+    }
 
     if (table === 'bakery_settings') {
       if (method === 'GET') return jsonRes(isSingle ? db.settings : [db.settings]);
@@ -147,10 +192,11 @@ function installSupabaseFetchMock(opts = {}) {
         });
       }
       if (method === 'GET') {
+        const idParam = url.searchParams.get('id')?.replace(/^eq\./, '');
         const subParam = url.searchParams.get('customer_sub')?.replace(/^eq\./, '');
-        const filtered = subParam
-          ? db.orders.filter((o) => o.customer_sub === subParam)
-          : db.orders;
+        let filtered = db.orders;
+        if (idParam) filtered = filtered.filter((o) => o.id === idParam);
+        if (subParam) filtered = filtered.filter((o) => o.customer_sub === subParam);
         return jsonRes(isSingle ? filtered[0] || null : filtered);
       }
       if (method === 'POST') {
@@ -249,40 +295,25 @@ test('Bug 1b: 5km Delivery with gps_denied (null coords) must be rejected (canno
   }
 });
 
-test('Bug 2: Forged viaTableQr=true from browser without server signature cannot unlock COD table_qr zone', async () => {
-  const mock = installSupabaseFetchMock();
-  try {
-    const req = {
-      method: 'POST',
-      headers: {
-        cookie: makeCookieHeader({
-          sub: 'cust-2',
-          name: 'Spoofer',
-          email: 'spoofer@gmail.com',
-          isOwner: false,
-        }),
-      },
-      body: {
-        orderMode: 'Dine-In',
-        tableNumber: 'Table 4',
-        viaTableQr: true,
-        customerName: 'Spoofer',
-        customerPhone: '9876543210',
-        paymentMethod: 'COD',
-        gpsLat: null,
-        gpsLng: null,
-        items: [{ id: 'chicken-tikka-roll', qty: 1, selectedSize: 'Classic Roll', selectedVariant: 'Chicken' }],
-      },
-    };
-    const res = makeMockRes();
-    await ordersMod.default(req, res);
-    assert.equal(res.statusCode, 400);
-  } finally {
-    mock.restore();
-  }
+test('Bug 2: Forged viaTableQr=true without server signature sets tableSignatureValid=false (claim only)', () => {
+  const res = evaluateZoneRules({
+    orderMode: 'Dine-In',
+    viaTableQr: true,
+    tableVerified: false,
+    gpsLat: null,
+    gpsLng: null,
+    settings: {
+      shop_lat: 16.753488,
+      shop_lng: 78.022172,
+      cod_radius_km: 5,
+      prepay_radius_km: 15,
+    },
+  });
+  assert.equal(res.tableSignatureValid, false);
+  assert.match(res.label, /Claim/i);
 });
 
-test('Bug 3: ₹15 menu item is priced at ₹15 (not ₹20 floor) and invalid variants normalize safely', () => {
+test('Bug 3: ₹15 menu item is priced at ₹15 (not ₹20 floor) and tampered variants are rejected', () => {
   const liveMap = new Map([
     [
       'samosa-bite',
@@ -294,20 +325,25 @@ test('Bug 3: ₹15 menu item is priced at ₹15 (not ₹20 floor) and invalid va
         in_stock: true,
         is_hidden: false,
         is_deleted: false,
-        sizes: [{ id: 'std', label: 'Regular', delta: 0 }],
+        sizes: [{ id: 'std', label: 'Regular', price: 15 }],
         variants: ['Eggless', 'Classic'],
       },
     ],
   ]);
 
-  const out = resolveServerCartItems(
+  const validOut = resolveServerCartItems(
+    [{ id: 'samosa-bite', qty: 2, selectedSize: 'Regular', selectedVariant: 'Eggless' }],
+    liveMap
+  );
+  assert.equal(validOut.error, undefined);
+  assert.equal(validOut.subtotal, 30);
+  assert.equal(validOut.verifiedItems[0].unitPrice, 15);
+
+  const badOut = resolveServerCartItems(
     [{ id: 'samosa-bite', qty: 2, selectedSize: 'Regular', selectedVariant: 'FREE_ITEM_HACK' }],
     liveMap
   );
-  assert.equal(out.error, undefined);
-  assert.equal(out.subtotal, 30);
-  assert.equal(out.verifiedItems[0].unitPrice, 15);
-  assert.equal(out.verifiedItems[0].selectedVariant, 'Eggless');
+  assert.ok(badOut.error);
 });
 
 test('Bug 4: Partial update_settings rejects codRadiusKm > existing prepayRadiusKm', async () => {
@@ -355,6 +391,7 @@ test('Bug 5: Failed order insert must NOT increment customers orders_count or to
     const req = {
       method: 'POST',
       headers: {
+        'idempotency-key': 'idem-bug5-fail-001',
         cookie: makeCookieHeader({
           sub: 'cust-3',
           name: 'Cust 3',
@@ -452,6 +489,7 @@ test('Hardening 7: Admin sign_table_qr generates valid HMAC signature unlocking 
     const orderReq = {
       method: 'POST',
       headers: {
+        'idempotency-key': 'idem-hardening7-qr-001',
         cookie: makeCookieHeader({
           sub: 'cust-qr',
           name: 'Table Guest',
@@ -487,6 +525,7 @@ test('Hardening 8: Empty/boolean GPS values coerce to null (never 0,0) and deny 
     const req = {
       method: 'POST',
       headers: {
+        'idempotency-key': 'idem-hardening8-gps-001',
         cookie: makeCookieHeader({
           sub: 'cust-4',
           name: 'Blank GPS',

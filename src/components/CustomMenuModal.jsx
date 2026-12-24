@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { FULL_MENU_DIRECTORY, STORE_INFO } from '../data/bakeryData';
 import { EASE_OUT, PRESS_TAP, SPRING_POP } from '../utils/motion';
+import { buildWhatsAppOrderMessage, getIstTodayDateString } from '../utils/orderMessages';
 import { resolveStoreMeta } from '../utils/storeDisplay';
 import RollingNumber from './RollingNumber';
 import UpiQrCard from './UpiQrCard';
@@ -62,10 +63,17 @@ export default function CustomMenuModal({
   const [dietary, setDietary] = useState('100% Eggless');
   const [cakeFlavor, setCakeFlavor] = useState('Chocolate Pista Kunafa');
   const [customMsg, setCustomMsg] = useState('');
-  const [pickupDate, setPickupDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [pickupDate, setPickupDate] = useState(() => getIstTodayDateString());
   const [pickupSlot, setPickupSlot] = useState('Evening (5 PM – 8 PM)');
   const [customerPhone, setCustomerPhone] = useState('');
+  const [pendingCakeOrder, setPendingCakeOrder] = useState(null);
+  const [serverPaymentQr, setServerPaymentQr] = useState(null);
   const [upiUtr, setUpiUtr] = useState('');
+  const [cakeIdempotencyKey, setCakeIdempotencyKey] = useState(() =>
+    typeof crypto !== 'undefined' && crypto.randomUUID
+      ? crypto.randomUUID()
+      : `cake-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+  );
   const [cakeError, setCakeError] = useState('');
   const [cakeSubmitting, setCakeSubmitting] = useState(false);
 
@@ -162,7 +170,7 @@ export default function CustomMenuModal({
     }, 900);
   };
 
-  const handleCustomCakeOrder = async () => {
+  const handleCreateCustomCakeOrder = async () => {
     const cleanPhone = customerPhone.replace(/\D/g, '').replace(/^91(\d{10})$/, '$1');
     if (!/^[6-9]\d{9}$/.test(cleanPhone)) {
       setCakeError('Please enter your 10-digit mobile number for pickup/design confirmation.');
@@ -172,8 +180,8 @@ export default function CustomMenuModal({
       setCakeError('Please select a pickup date & time slot.');
       return;
     }
-    if (!/^[A-Za-z0-9]{10,22}$/.test(upiUtr.trim())) {
-      setCakeError(`Please pay the ₹${advanceDue} UPI advance and enter your 12-digit UTR number.`);
+    if (pickupDate < getIstTodayDateString()) {
+      setCakeError('Custom Cake pickup date cannot be in the past.');
       return;
     }
     if (!user) {
@@ -187,16 +195,19 @@ export default function CustomMenuModal({
     try {
       const res = await fetch('/api/orders', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'Idempotency-Key': cakeIdempotencyKey,
+        },
         credentials: 'include',
         body: JSON.stringify({
+          idempotencyKey: cakeIdempotencyKey,
           orderMode: 'Custom Cake',
           customerName: user.name,
           customerPhone: cleanPhone,
           pickupDate,
           pickupSlot,
           paymentMethod: 'UPI_UTR',
-          upiUtr: upiUtr.trim(),
           notes: `Custom ${occasion} cake · ${cakeFlavor}`,
           customCake: {
             occasion,
@@ -209,24 +220,67 @@ export default function CustomMenuModal({
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.order) {
-        setCakeError(data.error || 'Could not confirm custom cake booking.');
+        setCakeError(data.error || 'Could not create custom cake order.');
+        return;
+      }
+      setPendingCakeOrder(data.order);
+      setServerPaymentQr(data.paymentQr || null);
+    } catch {
+      setCakeError('Network error saving custom cake pre-order.');
+    } finally {
+      setCakeSubmitting(false);
+    }
+  };
+
+  const handleSubmitCakeUtr = async () => {
+    if (!pendingCakeOrder || cakeSubmitting) return;
+    const cleanUtr = upiUtr.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (!/^[A-Z0-9]{10,22}$/.test(cleanUtr)) {
+      setCakeError(`Please pay the ₹${pendingCakeOrder.advance_due} UPI advance and enter your UTR number.`);
+      return;
+    }
+
+    setCakeError('');
+    setCakeSubmitting(true);
+    try {
+      const res = await fetch('/api/orders', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          action: 'submit_utr',
+          orderId: pendingCakeOrder.id,
+          upiUtr: cleanUtr,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.order) {
+        setCakeError(data.error || 'Could not submit UTR.');
         return;
       }
       if (onOrderCreated) onOrderCreated(data.order);
 
-      const eggWarn = /eggless/i.test(dietary) ? '⚠️ 100% EGGLESS REQUIRED\n\n' : '';
-      const waText = `${eggWarn}Hi INDIAN BAKERY! Verified Custom Cake Booking *${data.order.id}*:\n• Customer: ${user.name} (${cleanPhone})\n• Occasion: ${occasion}\n• Weight: ${selectedWeight.label} (${selectedWeight.serves})\n• Style: ${dietary}\n• Flavour: ${cakeFlavor}\n• Pickup: ${pickupDate} · ${pickupSlot}\n• Advance Paid (UPI UTR): *₹${data.order.advance_due}* (UTR: ${upiUtr.trim()})${
-        customMsg.trim() ? `\n• Message on Cake: "${customMsg.trim()}"` : ''
-      }\n\n_(Sending reference photo right here!)_`;
+      const waText = `${buildWhatsAppOrderMessage({
+        order: data.order,
+        customerName: user.name,
+        customerPhone: data.order.customer_phone,
+      })}\n\n_(Sending cake design / reference photo right here!)_`;
       const meta = resolveStoreMeta(storeSettings);
       window.open(
         `https://wa.me/${meta.whatsappNumber}?text=${encodeURIComponent(waText)}`,
         '_blank',
         'noopener,noreferrer'
       );
+      setPendingCakeOrder(null);
+      setServerPaymentQr(null);
+      setCakeIdempotencyKey(
+        typeof crypto !== 'undefined' && crypto.randomUUID
+          ? crypto.randomUUID()
+          : `cake-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+      );
       onClose();
     } catch {
-      setCakeError('Network error saving custom cake pre-order.');
+      setCakeError('Network error submitting custom cake UTR.');
     } finally {
       setCakeSubmitting(false);
     }
@@ -662,7 +716,7 @@ export default function CustomMenuModal({
                     <input
                       type="date"
                       value={pickupDate}
-                      min={new Date().toISOString().slice(0, 10)}
+                      min={getIstTodayDateString()}
                       onChange={(e) => setPickupDate(e.target.value)}
                       className="min-h-[44px] rounded-[14px] bg-[var(--card)] px-3 text-xs font-bold text-[var(--ink)] soft-card-shadow"
                     />
@@ -688,20 +742,27 @@ export default function CustomMenuModal({
                   </div>
                 </div>
 
-                {/* Mandatory Custom Cake UPI Advance */}
-                <div>
-                  <p className="mb-2 text-xs font-bold tracking-wider text-[var(--ink-muted)] uppercase">
-                    6. Confirm Custom Cake ({advancePct}% Advance = ₹{advanceDue})
-                  </p>
-                  <UpiQrCard
-                    upiId={storeSettings?.upiId}
-                    upiName={storeSettings?.upiName}
-                    amount={advanceDue}
-                    note={`Custom Cake ${occasion}`}
-                    utr={upiUtr}
-                    onUtrChange={setUpiUtr}
-                  />
-                </div>
+                {/* Step 2: Mandatory Custom Cake UPI Advance AFTER Server Creates Order */}
+                {pendingCakeOrder ? (
+                  <div>
+                    <p className="mb-2 text-xs font-bold tracking-wider text-emerald-700 uppercase">
+                      6. Cake Booking Created ({pendingCakeOrder.id}) · Pay ₹{serverPaymentQr?.amount || pendingCakeOrder.advance_due} Advance
+                    </p>
+                    <UpiQrCard
+                      upiId={serverPaymentQr?.upiId || storeSettings?.upiId}
+                      upiName={serverPaymentQr?.upiName || storeSettings?.upiName}
+                      amount={serverPaymentQr?.amount || pendingCakeOrder.advance_due}
+                      note={serverPaymentQr?.note || `IB ${pendingCakeOrder.id}`}
+                      utr={upiUtr}
+                      onUtrChange={setUpiUtr}
+                    />
+                  </div>
+                ) : (
+                  <div className="rounded-[18px] bg-[var(--surface)] px-4 py-3 text-xs font-semibold text-[var(--ink-muted)]">
+                    Step 1 validates date, slot &amp; weight on the server and locks your ₹{advanceDue}{' '}
+                    advance UPI QR ({advancePct}% of ₹{selectedWeight.est}).
+                  </div>
+                )}
 
                 {cakeError && (
                   <p className="rounded-[14px] bg-red-500/12 px-3.5 py-2 text-xs font-bold text-red-700" role="alert">
@@ -711,20 +772,35 @@ export default function CustomMenuModal({
 
                 {/* Send Custom Cake Inquiry Actions */}
                 <div className="flex flex-col gap-2.5 pt-1 sm:flex-row">
-                  <button
-                    disabled={cakeSubmitting}
-                    onClick={handleCustomCakeOrder}
-                    className="flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-full bg-emerald-600 px-5 text-xs font-bold text-white shadow-lg hover:bg-emerald-500 disabled:opacity-50"
-                  >
-                    <MessageCircle className="h-4 w-4" />
-                    <span>
-                      {cakeSubmitting
-                        ? 'Booking Custom Cake...'
-                        : user
-                          ? `Confirm ₹${advanceDue} Advance & Send Photo on WhatsApp`
-                          : 'Sign in with Google & Book Custom Cake'}
-                    </span>
-                  </button>
+                  {pendingCakeOrder ? (
+                    <button
+                      disabled={cakeSubmitting}
+                      onClick={handleSubmitCakeUtr}
+                      className="flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-full bg-emerald-600 px-5 text-xs font-bold text-white shadow-lg hover:bg-emerald-500 disabled:opacity-50"
+                    >
+                      <MessageCircle className="h-4 w-4" />
+                      <span>
+                        {cakeSubmitting
+                          ? 'Submitting UTR...'
+                          : 'Submit UTR & Send Cake Photo on WhatsApp'}
+                      </span>
+                    </button>
+                  ) : (
+                    <button
+                      disabled={cakeSubmitting}
+                      onClick={handleCreateCustomCakeOrder}
+                      className="flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-full bg-emerald-600 px-5 text-xs font-bold text-white shadow-lg hover:bg-emerald-500 disabled:opacity-50"
+                    >
+                      <MessageCircle className="h-4 w-4" />
+                      <span>
+                        {cakeSubmitting
+                          ? 'Checking Schedule & Price...'
+                          : user
+                            ? `Create Cake Request & Get ₹${advanceDue} UPI QR`
+                            : 'Sign in with Google & Book Custom Cake'}
+                      </span>
+                    </button>
+                  )}
                   <a
                     href={resolveStoreMeta(storeSettings).telHref}
                     className="flex min-h-[48px] items-center justify-center gap-2 rounded-full bg-[var(--card)] px-5 text-xs font-bold text-[var(--ink)] soft-card-shadow"
