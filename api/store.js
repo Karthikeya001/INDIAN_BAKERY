@@ -26,12 +26,43 @@ export default async function handler(req, res) {
       const liveMenu = await getLiveMenuMap(sb);
 
       const menuOverrides = {};
+      const customMenuItems = [];
       for (const [id, item] of liveMenu.entries()) {
+        if (item.is_deleted) {
+          menuOverrides[id] = { isDeleted: true, isHidden: true, inStock: false };
+          continue;
+        }
         menuOverrides[id] = {
+          name: item.name,
+          category: item.category,
+          description: item.description || '',
+          badge: item.badge || '',
+          imageUrl: item.image_url || '',
           price: item.price,
-          inStock: item.in_stock,
-          bestseller: item.bestseller,
+          veg: Boolean(item.veg),
+          egglessOption: Boolean(item.eggless_option),
+          inStock: Boolean(item.in_stock),
+          bestseller: Boolean(item.bestseller),
+          isFeatured: Boolean(item.is_featured),
+          isHidden: Boolean(item.is_hidden),
+          isDeleted: false,
         };
+        if (item.is_custom && !item.is_hidden && item.category !== 'Combos') {
+          customMenuItems.push({
+            id: item.id,
+            name: item.name,
+            category: item.category,
+            description: item.description || '',
+            badge: item.badge || 'Fresh Counter',
+            imageUrl: item.image_url || '',
+            price: item.price,
+            veg: Boolean(item.veg),
+            egglessOption: Boolean(item.eggless_option),
+            bestseller: Boolean(item.bestseller),
+            inStock: Boolean(item.in_stock),
+            isFeatured: Boolean(item.is_featured),
+          });
+        }
       }
 
       // Compute real order popularity counts when Supabase is active
@@ -57,6 +88,48 @@ export default async function handler(req, res) {
         }
       }
 
+      // Load scheduled active Banners & Combos (safe fallback if offers table hasn't been created yet)
+      const activeOffers = { banners: [], combos: [] };
+      if (sb) {
+        try {
+          const { data: offerRows } = await sb
+            .from('offers')
+            .select('*')
+            .eq('active', true)
+            .order('updated_at', { ascending: false });
+
+          if (Array.isArray(offerRows)) {
+            const nowMs = Date.now();
+            for (const off of offerRows) {
+              const startsOk = !off.starts_at || new Date(off.starts_at).getTime() <= nowMs;
+              const endsOk = !off.ends_at || new Date(off.ends_at).getTime() >= nowMs;
+              if (!startsOk || !endsOk) continue;
+              if (off.kind === 'banner') {
+                activeOffers.banners.push({
+                  id: off.id,
+                  title: off.title,
+                  subtitle: off.subtitle || '',
+                  badge: off.badge_text || 'Offer',
+                  imageUrl: off.image_url || '',
+                });
+              } else if (off.kind === 'combo' && Number(off.price) >= 10) {
+                activeOffers.combos.push({
+                  id: off.id,
+                  name: off.title,
+                  includes: off.subtitle || '',
+                  tag: off.badge_text || 'Combo',
+                  price: Number(off.price),
+                  veg: Boolean(off.veg),
+                  image: off.image_url || '/assets/scenes/chicken-tikka-roll.webp',
+                });
+              }
+            }
+          }
+        } catch {
+          // Offers table not created yet — storefront uses static combos cleanly
+        }
+      }
+
       return res.status(200).json({
         supabaseConfigured: isSupabaseConfigured(),
         settings: {
@@ -74,6 +147,8 @@ export default async function handler(req, res) {
         },
         status,
         menuOverrides,
+        customMenuItems,
+        activeOffers,
         realOrderCounts,
       });
     } catch {

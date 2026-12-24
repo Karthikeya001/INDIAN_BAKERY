@@ -40,6 +40,7 @@ export default function CustomMenuModal({
   cart = [],
   user,
   menuOverrides = {},
+  customMenuItems = [],
   storeSettings,
   onAddToCart,
   onRequireSignIn,
@@ -71,24 +72,44 @@ export default function CustomMenuModal({
   const advancePct = Number(storeSettings?.customCakeAdvancePct ?? 50);
   const advanceDue = Math.max(200, Math.round((selectedWeight.est * advancePct) / 100));
 
-  const groupNames = useMemo(
-    () => ['All', ...FULL_MENU_DIRECTORY.map((g) => g.group)],
-    []
-  );
+  const allGroups = useMemo(() => {
+    if (!customMenuItems || customMenuItems.length === 0) return FULL_MENU_DIRECTORY;
+    const customGroup = {
+      group: 'Fresh Counter Specials',
+      thumb: customMenuItems[0]?.imageUrl || '/assets/scenes/fudge-chocolate-brownie.webp',
+      items: customMenuItems.map((c) => ({
+        id: c.id,
+        name: c.name,
+        price: c.price,
+        veg: Boolean(c.veg),
+        note: c.description || c.badge || 'Added fresh at counter',
+        thumb: c.imageUrl || '',
+      })),
+    };
+    return [customGroup, ...FULL_MENU_DIRECTORY];
+  }, [customMenuItems]);
+
+  const groupNames = useMemo(() => ['All', ...allGroups.map((g) => g.group)], [allGroups]);
 
   const filteredGroups = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return FULL_MENU_DIRECTORY.filter(
-      (g) => selectedGroup === 'All' || g.group === selectedGroup
-    )
+    return allGroups
+      .filter((g) => selectedGroup === 'All' || g.group === selectedGroup)
       .map((group) => ({
         ...group,
         items: group.items
+          .filter((item) => {
+            const ov = menuOverrides[item.id];
+            return !(ov?.isHidden || ov?.isDeleted);
+          })
           .map((item) => {
             const ov = menuOverrides[item.id];
             return ov
               ? {
                   ...item,
+                  name: ov.name || item.name,
+                  veg: ov.veg !== undefined ? Boolean(ov.veg) : item.veg,
+                  note: ov.description || item.note,
                   price: ov.price ?? item.price,
                   inStock: ov.inStock ?? true,
                 }
@@ -106,7 +127,7 @@ export default function CustomMenuModal({
           }),
       }))
       .filter((g) => g.items.length > 0);
-  }, [selectedGroup, dietFilter, query, menuOverrides]);
+  }, [allGroups, selectedGroup, dietFilter, query, menuOverrides]);
 
   const totalVisibleItems = filteredGroups.reduce((sum, g) => sum + g.items.length, 0);
   const trayCount = cart.reduce((sum, c) => sum + c.qty, 0);
@@ -129,7 +150,7 @@ export default function CustomMenuModal({
       selectedSize: 'Counter Standard',
       selectedVariant: item.veg ? 'Eggless' : 'Classic',
       personalNote: item.note,
-      sceneImage: group.thumb,
+      sceneImage: item.thumb || group.thumb,
       colourWorld: { light: '#2A2D32', dark: '#141619' },
       sizes: [{ id: 'std', label: 'Counter Standard', detail: `₹${item.price}`, delta: 0 }],
       variants: item.veg ? ['Eggless', 'Classic'] : ['Classic'],

@@ -33,14 +33,26 @@ export default async function handler(req, res) {
     if (!user) return;
     if (!sb) return res.status(200).json({ orders: [] });
 
-    const { data, error } = await sb
+    let { data, error } = await sb
       .from('orders')
       .select(
-        'id, order_mode, table_number, delivery_address, items, subtotal, advance_due, payment_method, payment_status, order_status, distance_km, location_zone, pickup_date, pickup_slot, is_eggless_order, created_at'
+        'id, order_mode, table_number, delivery_address, items, subtotal, advance_due, payment_method, payment_status, order_status, reject_reason, distance_km, location_zone, pickup_date, pickup_slot, is_eggless_order, created_at'
       )
       .eq('customer_sub', user.sub)
       .order('created_at', { ascending: false })
       .limit(15);
+
+    if (error) {
+      // Fallback if reject_reason column hasn't been added yet
+      ({ data, error } = await sb
+        .from('orders')
+        .select(
+          'id, order_mode, table_number, delivery_address, items, subtotal, advance_due, payment_method, payment_status, order_status, distance_km, location_zone, pickup_date, pickup_slot, is_eggless_order, created_at'
+        )
+        .eq('customer_sub', user.sub)
+        .order('created_at', { ascending: false })
+        .limit(15));
+    }
 
     if (error) {
       return res.status(500).json({ error: 'Could not load your orders.' });

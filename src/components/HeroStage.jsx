@@ -48,9 +48,11 @@ export default function HeroStage({
                   }`}
                 />
                 <span>
-                  {storeStatus?.isOpen !== false
-                    ? 'OPEN TILL 12 AM · MAHBUBNAGAR'
-                    : 'CLOSED NOW · OPENS 10 AM'}
+                  {storeStatus?.statusText
+                    ? storeStatus.statusText.toUpperCase()
+                    : storeStatus?.isOpen !== false
+                      ? 'OPEN TILL 12 AM · MAHBUBNAGAR'
+                      : 'CLOSED NOW · OPENS 10 AM'}
                 </span>
               </div>
               <div className="flex items-center gap-2">

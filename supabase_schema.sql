@@ -23,12 +23,15 @@ insert into public.bakery_settings (id)
 values (1)
 on conflict (id) do nothing;
 
--- 2. Complete Menu Stock & Price Overrides (Hero + Full Counter Menu)
+-- 2. Complete Menu Stock & Price Overrides (Hero + Full Counter Menu + Owner Custom Additions)
 create table if not exists public.menu_items (
   id text primary key,
   name text not null,
   category text not null,
   group_name text not null default '',
+  description text not null default '',
+  badge text not null default 'Fresh Counter',
+  image_url text not null default '',
   price integer not null check (price >= 10),
   swiggy_price integer,
   veg boolean not null default true,
@@ -36,6 +39,8 @@ create table if not exists public.menu_items (
   bestseller boolean not null default false,
   in_stock boolean not null default true,
   is_featured boolean not null default false,
+  is_hidden boolean not null default false,
+  is_deleted boolean not null default false,
   updated_at timestamptz not null default now()
 );
 
@@ -77,6 +82,7 @@ create table if not exists public.orders (
     check (payment_status in ('unpaid_cod', 'pending_upi_verification', 'paid', 'rejected')),
   order_status text not null default 'new'
     check (order_status in ('new', 'accepted', 'preparing', 'ready', 'completed', 'cancelled')),
+  reject_reason text default '',
   gps_lat double precision,
   gps_lng double precision,
   distance_km double precision,
@@ -103,6 +109,7 @@ create table if not exists public.feedback (
   category text not null default 'General',
   message text not null,
   order_id text default '',
+  is_read boolean not null default false,
   resolved boolean not null default false,
   created_at timestamptz not null default now()
 );
@@ -123,6 +130,33 @@ create table if not exists public.analytics_events (
 create index if not exists idx_analytics_created_at on public.analytics_events (created_at desc);
 create index if not exists idx_analytics_event_type on public.analytics_events (event_type);
 
+-- 7. Scheduled Offers (Storefront Banners & Combos)
+create table if not exists public.offers (
+  id text primary key,
+  kind text not null check (kind in ('banner', 'combo')),
+  title text not null,
+  subtitle text not null default '',
+  badge_text text not null default 'Offer',
+  price integer,
+  veg boolean not null default true,
+  image_url text not null default '',
+  active boolean not null default true,
+  starts_at timestamptz,
+  ends_at timestamptz,
+  updated_at timestamptz not null default now()
+);
+
+-- 8. Server-Verified Owner Activity Log
+create table if not exists public.admin_activity_log (
+  id bigserial primary key,
+  actor_email text not null,
+  action_type text not null,
+  summary text not null,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_activity_created_at on public.admin_activity_log (created_at desc);
+
 -- Enable Row Level Security with zero public anonymous policies (only server SERVICE_ROLE accesses these tables)
 alter table public.bakery_settings enable row level security;
 alter table public.menu_items enable row level security;
@@ -130,3 +164,5 @@ alter table public.customers enable row level security;
 alter table public.orders enable row level security;
 alter table public.feedback enable row level security;
 alter table public.analytics_events enable row level security;
+alter table public.offers enable row level security;
+alter table public.admin_activity_log enable row level security;

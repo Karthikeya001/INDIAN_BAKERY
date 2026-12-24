@@ -16,6 +16,9 @@ export function buildCanonicalCatalog() {
       name: p.name,
       category: p.category,
       group_name: p.category,
+      description: p.oneLine || p.description || '',
+      badge: p.badge || 'Counter Special',
+      image_url: p.sceneImage || '',
       price: p.price,
       swiggy_price: p.swiggyPrice || null,
       veg: Boolean(p.veg),
@@ -23,6 +26,9 @@ export function buildCanonicalCatalog() {
       bestseller: Boolean(p.bestseller),
       in_stock: Boolean(p.inStock),
       is_featured: true,
+      is_hidden: false,
+      is_deleted: false,
+      is_custom: false,
       sizes: p.sizes || [{ id: 'std', label: 'Regular', delta: 0 }],
       variants: p.variants || ['Classic'],
     });
@@ -34,6 +40,9 @@ export function buildCanonicalCatalog() {
       name: c.name,
       category: 'Combos',
       group_name: 'Meal Combos',
+      description: c.includes || '',
+      badge: c.tag || 'Combo',
+      image_url: c.image || '',
       price: c.price,
       swiggy_price: null,
       veg: Boolean(c.veg),
@@ -41,6 +50,9 @@ export function buildCanonicalCatalog() {
       bestseller: true,
       in_stock: true,
       is_featured: false,
+      is_hidden: false,
+      is_deleted: false,
+      is_custom: false,
       sizes: [{ id: 'combo', label: 'Combo Pack', delta: 0 }],
       variants: ['Counter Special'],
     });
@@ -54,6 +66,9 @@ export function buildCanonicalCatalog() {
           name: item.name,
           category: group.group,
           group_name: group.group,
+          description: item.note || '',
+          badge: 'Counter Menu',
+          image_url: group.thumb || '',
           price: item.price,
           swiggy_price: null,
           veg: Boolean(item.veg),
@@ -61,6 +76,9 @@ export function buildCanonicalCatalog() {
           bestseller: false,
           in_stock: true,
           is_featured: false,
+          is_hidden: false,
+          is_deleted: false,
+          is_custom: false,
           sizes: [{ id: 'std', label: 'Counter Standard', delta: 0 }],
           variants: item.veg ? ['Eggless', 'Classic'] : ['Classic'],
         });
@@ -104,16 +122,21 @@ export async function getLiveMenuMap(sb) {
   }
 
   for (const row of rows) {
+    const isKnown = CANONICAL_CATALOG.has(row.id);
     const base = merged.get(row.id) || {
       id: row.id,
       sizes: [{ id: 'std', label: 'Regular', delta: 0 }],
       variants: row.veg ? ['Eggless', 'Classic'] : ['Classic'],
+      is_custom: !isKnown,
     };
     merged.set(row.id, {
       ...base,
       name: row.name,
       category: row.category,
-      group_name: row.group_name,
+      group_name: row.group_name || row.category,
+      description: row.description ?? base.description ?? '',
+      badge: row.badge || base.badge || 'Fresh Counter',
+      image_url: row.image_url || base.image_url || '',
       price: Number(row.price),
       swiggy_price: row.swiggy_price ? Number(row.swiggy_price) : null,
       veg: Boolean(row.veg),
@@ -121,7 +144,51 @@ export async function getLiveMenuMap(sb) {
       bestseller: Boolean(row.bestseller),
       in_stock: Boolean(row.in_stock),
       is_featured: Boolean(row.is_featured),
+      is_hidden: Boolean(row.is_hidden),
+      is_deleted: Boolean(row.is_deleted),
+      is_custom: !isKnown,
     });
+  }
+
+  // Also merge active scheduled combo offers into checkout catalog so dynamic combos are orderable server-side
+  try {
+    const { data: comboOffers } = await sb
+      .from('offers')
+      .select('*')
+      .eq('kind', 'combo')
+      .eq('active', true);
+
+    if (Array.isArray(comboOffers)) {
+      const nowMs = Date.now();
+      for (const off of comboOffers) {
+        const startsOk = !off.starts_at || new Date(off.starts_at).getTime() <= nowMs;
+        const endsOk = !off.ends_at || new Date(off.ends_at).getTime() >= nowMs;
+        if (!startsOk || !endsOk) continue;
+        if (!Number.isInteger(Number(off.price)) || Number(off.price) < 10) continue;
+        merged.set(off.id, {
+          id: off.id,
+          name: off.title,
+          category: 'Combos',
+          group_name: 'Meal Combos',
+          description: off.subtitle || '',
+          badge: off.badge_text || 'Offer',
+          image_url: off.image_url || '',
+          price: Number(off.price),
+          veg: Boolean(off.veg),
+          eggless_option: false,
+          bestseller: true,
+          in_stock: true,
+          is_featured: false,
+          is_hidden: false,
+          is_deleted: false,
+          is_custom: true,
+          sizes: [{ id: 'combo', label: 'Combo Pack', delta: 0 }],
+          variants: ['Counter Special'],
+        });
+      }
+    }
+  } catch {
+    // Ignore if offers table hasn't been created yet
   }
 
   return merged;
@@ -147,11 +214,11 @@ export function resolveServerCartItems(rawItems, liveMenuMap) {
     }
 
     const catalogItem = liveMenuMap.get(id);
-    if (!catalogItem) {
+    if (!catalogItem || catalogItem.is_deleted) {
       return { error: `Menu item "${id}" does not exist.` };
     }
-    if (!catalogItem.in_stock) {
-      return { error: `"${catalogItem.name}" is currently marked Sold Out.` };
+    if (!catalogItem.in_stock || catalogItem.is_hidden) {
+      return { error: `"${catalogItem.name}" is currently unavailable or Sold Out.` };
     }
 
     const sizeLabel = String(raw.selectedSize || '').slice(0, 50);

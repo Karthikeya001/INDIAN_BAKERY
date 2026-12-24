@@ -223,10 +223,28 @@ export function getIstStoreStatus(settings, now = new Date()) {
     const scheduledDelivery = totalMins >= 480 && totalMins <= 1260; // 8:00 AM - 9:00 PM
 
     const isOpen = manual === 'open' ? true : manual === 'closed' ? false : scheduledOpen;
-    const isDeliveryOpen = isOpen && Boolean(settings?.delivery_enabled ?? true) && (manual === 'open' || scheduledDelivery);
+    const isDeliveryOpen =
+      isOpen && Boolean(settings?.delivery_enabled ?? true) && (manual === 'open' || scheduledDelivery);
 
-    return { isOpen, isDeliveryOpen, manualOverride: manual };
+    let shortStatus = isOpen ? 'Open till 12 AM' : 'Opens 10 AM';
+    let statusText = isOpen ? 'Open Now · Till 12:00 AM' : 'Closed Now · Opens 10:00 AM';
+    if (manual === 'closed') {
+      shortStatus = 'Closed by Counter';
+      statusText = 'Temporarily Closed by Counter';
+    } else if (manual === 'open' && !scheduledOpen) {
+      shortStatus = 'Open Now (Special)';
+      statusText = 'Open Now · Extended Counter Hours';
+    }
+
+    return { isOpen, isDeliveryOpen, manualOverride: manual, shortStatus, statusText };
   } catch {
-    return { isOpen: manual !== 'closed', isDeliveryOpen: manual !== 'closed', manualOverride: manual };
+    const closed = manual === 'closed';
+    return {
+      isOpen: !closed,
+      isDeliveryOpen: !closed && Boolean(settings?.delivery_enabled ?? true),
+      manualOverride: manual,
+      shortStatus: closed ? 'Closed by Counter' : 'Open till 12 AM',
+      statusText: closed ? 'Temporarily Closed by Counter' : 'Open Daily · 10:00 AM – 12:00 AM',
+    };
   }
 }

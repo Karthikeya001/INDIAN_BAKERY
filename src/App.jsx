@@ -45,6 +45,13 @@ const THEMES = [
   { id: 'luxury', label: 'Dark Luxury' },
 ];
 
+const DEFAULT_COLOUR_BY_CAT = {
+  'Celebration Cakes': { light: '#1F4D37', dark: '#102A1E', accent: '#FBBF24' },
+  'Pastries & Jars': { light: '#961E31', dark: '#4F0B16', accent: '#FDA4AF' },
+  'Rolls & Cafe Bites': { light: '#A14022', dark: '#5C200E', accent: '#FDBA74' },
+  'Shakes & Coolers': { light: '#8A5A2B', dark: '#472C12', accent: '#FDE047' },
+};
+
 const SPOTLIGHT_IDS = [
   'chicken-tikka-roll',
   'fresh-fruit-cake',
@@ -80,6 +87,8 @@ export default function App() {
 
   const [baseProducts, setBaseProducts] = useState(PRODUCTS);
   const [menuOverrides, setMenuOverrides] = useState({});
+  const [customMenuItems, setCustomMenuItems] = useState([]);
+  const [activeOffers, setActiveOffers] = useState({ banners: [], combos: [] });
   const [realOrderCounts, setRealOrderCounts] = useState({});
   const [storeSettings, setStoreSettings] = useState({
     shopLat: STORE_INFO.shopLat,
@@ -143,6 +152,25 @@ export default function App() {
   const [entranceSeq, setEntranceSeq] = useState(0);
   const pendingWhatsAppRef = useRef(null);
 
+  const trackEvent = useCallback((eventType, productId = '') => {
+    fetch('/api/store', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        eventType,
+        productId: String(productId || '').slice(0, 80),
+        tableCode: tableQrCode || '',
+      }),
+    }).catch(() => {});
+  }, [tableQrCode]);
+
+  const pageViewedRef = useRef(false);
+  useEffect(() => {
+    if (isAdminRoute || pageViewedRef.current) return;
+    pageViewedRef.current = true;
+    trackEvent('page_view');
+  }, [isAdminRoute, trackEvent]);
+
   const openWhatsAppProtected = useCallback(
     (urlOrBuilder) => {
       const getUrl = typeof urlOrBuilder === 'function' ? urlOrBuilder : () => urlOrBuilder;
@@ -153,10 +181,11 @@ export default function App() {
       }
       const url = getUrl(user);
       if (url) {
+        trackEvent('whatsapp_open');
         window.open(url, '_blank', 'noopener,noreferrer');
       }
     },
-    [user]
+    [user, trackEvent]
   );
 
   const handleGateSignedIn = useCallback((verifiedUser) => {
@@ -190,6 +219,11 @@ export default function App() {
       });
   }, []);
 
+  const storeSettingsRef = useRef(storeSettings);
+  useEffect(() => {
+    storeSettingsRef.current = storeSettings;
+  }, [storeSettings]);
+
   const refreshLiveStore = useCallback(() => {
     fetch('/api/store', { cache: 'no-store' })
       .then((res) => (res.ok ? res.json() : null))
@@ -197,13 +231,19 @@ export default function App() {
         if (!data) return;
         if (data.settings) setStoreSettings(data.settings);
         if (data.status) {
-          setStoreStatus((prev) => ({
-            ...prev,
+          const fallback = getStoreOpenStatus(new Date(), data.settings || storeSettingsRef.current);
+          setStoreStatus({
+            ...fallback,
             isOpen: Boolean(data.status.isOpen),
             isDeliveryOpen: Boolean(data.status.isDeliveryOpen),
-          }));
+            manualOverride: data.status.manualOverride || fallback.manualOverride,
+            shortStatus: data.status.shortStatus || fallback.shortStatus,
+            statusText: data.status.statusText || fallback.statusText,
+          });
         }
         if (data.menuOverrides) setMenuOverrides(data.menuOverrides);
+        if (Array.isArray(data.customMenuItems)) setCustomMenuItems(data.customMenuItems);
+        if (data.activeOffers) setActiveOffers(data.activeOffers);
         if (data.realOrderCounts) setRealOrderCounts(data.realOrderCounts);
       })
       .catch(() => {
@@ -252,25 +292,91 @@ export default function App() {
   }, [tableQrCode]);
 
   const menuProducts = useMemo(() => {
-    return baseProducts.map((p) => {
-      const ov = menuOverrides[p.id];
-      if (!ov) return p;
-      return {
-        ...p,
-        price: ov.price ?? p.price,
-        inStock: ov.inStock ?? p.inStock,
-        bestseller: ov.bestseller ?? p.bestseller,
-        stockLabel: (ov.inStock ?? p.inStock) ? p.stockLabel : 'Sold Out Today',
-      };
-    });
-  }, [baseProducts, menuOverrides]);
+    const mappedBase = baseProducts
+      .filter((p) => {
+        const ov = menuOverrides[p.id];
+        return !(ov?.isHidden || ov?.isDeleted);
+      })
+      .map((p) => {
+        const ov = menuOverrides[p.id];
+        if (!ov) return p;
+        const nextImg = ov.imageUrl && ov.imageUrl.trim() ? ov.imageUrl : p.sceneImage;
+        return {
+          ...p,
+          name: ov.name || p.name,
+          category: CATEGORIES.includes(ov.category) ? ov.category : p.category,
+          oneLine: ov.description || p.oneLine,
+          description: ov.description || p.description,
+          badge: ov.badge || p.badge,
+          veg: ov.veg !== undefined ? Boolean(ov.veg) : p.veg,
+          egglessOption: ov.egglessOption !== undefined ? Boolean(ov.egglessOption) : p.egglessOption,
+          price: ov.price ?? p.price,
+          inStock: ov.inStock ?? p.inStock,
+          bestseller: ov.bestseller ?? p.bestseller,
+          sceneImage: nextImg,
+          stockLabel: (ov.inStock ?? p.inStock) ? p.stockLabel : 'Sold Out Today',
+        };
+      });
+
+    const mappedCustom = (customMenuItems || [])
+      .filter((c) => c.isFeatured !== false)
+      .map((c) => {
+        const cat = CATEGORIES.includes(c.category) ? c.category : 'Pastries & Jars';
+        const col = DEFAULT_COLOUR_BY_CAT[cat] || DEFAULT_COLOUR_BY_CAT['Pastries & Jars'];
+        const img = c.imageUrl || '/assets/scenes/chicken-tikka-roll.webp';
+        return {
+          id: c.id,
+          slug: c.id,
+          name: c.name,
+          shortWord: c.name.split(' ')[0].toUpperCase().slice(0, 8),
+          category: cat,
+          price: c.price,
+          swiggyPrice: null,
+          badge: c.badge || 'Fresh Counter',
+          veg: Boolean(c.veg),
+          egglessOption: Boolean(c.egglessOption),
+          bestseller: Boolean(c.bestseller),
+          inStock: c.inStock !== false,
+          stockLabel: c.inStock !== false ? 'Fresh at Counter' : 'Sold Out Today',
+          oneLine: c.description || 'Prepared fresh daily at Indian Bakery counter.',
+          description: c.description || 'Prepared fresh daily at Indian Bakery counter.',
+          colourWorld: col,
+          sceneImage: img,
+          cutoutImage: img,
+          ingredients: [],
+          ingredientList: ['Freshly prepared at Indian Bakery counter'],
+          dietaryNote: c.egglessOption ? 'Eggless preparation available.' : 'Counter fresh batch.',
+          sizes: [{ id: 'std', label: 'Regular', detail: `₹${c.price}`, delta: 0 }],
+          variants: c.veg ? (c.egglessOption ? ['Eggless', 'Classic'] : ['Classic']) : ['Classic'],
+        };
+      });
+
+    return [...mappedBase, ...mappedCustom];
+  }, [baseProducts, menuOverrides, customMenuItems]);
 
   useEffect(() => {
     const interval = setInterval(() => {
-      setStoreStatus(getStoreOpenStatus());
+      setStoreStatus(getStoreOpenStatus(new Date(), storeSettingsRef.current));
     }, 60000);
-    return () => clearInterval(interval);
-  }, []);
+    const livePoll = setInterval(() => {
+      if (!isAdminRoute && document.visibilityState === 'visible') {
+        refreshLiveStore();
+      }
+    }, 30000);
+    const onFocusOrVisible = () => {
+      if (!isAdminRoute && document.visibilityState === 'visible') {
+        refreshLiveStore();
+      }
+    };
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+    return () => {
+      clearInterval(interval);
+      clearInterval(livePoll);
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
+    };
+  }, [isAdminRoute, refreshLiveStore]);
 
   useEffect(() => {
     try {
@@ -395,6 +501,7 @@ export default function App() {
 
   const handleAddToCart = (itemPayload, sourceRect = null) => {
     const cartKey = `${itemPayload.id}-${itemPayload.selectedSize}-${itemPayload.selectedVariant}`;
+    trackEvent('add_to_tray', itemPayload.id);
 
     if (sourceRect && !prefersReduced) {
       setFlyingItem({
@@ -680,6 +787,42 @@ export default function App() {
 
       {/* Main Content */}
       <main id="hero-top">
+        {/* Live Owner-Scheduled Promotional Banners */}
+        {activeOffers.banners?.length > 0 && (
+          <div className="mx-auto max-w-[1200px] px-4 pt-3">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-[20px] bg-[#17120F] px-4 py-3 text-white shadow-lg ring-1 ring-[#F2B400]/45">
+              <div className="flex min-w-0 items-center gap-3">
+                {activeOffers.banners[0].imageUrl && (
+                  <img
+                    src={activeOffers.banners[0].imageUrl}
+                    alt=""
+                    className="h-11 w-11 shrink-0 rounded-[12px] object-cover"
+                  />
+                )}
+                <div className="min-w-0">
+                  <span className="inline-block rounded-full bg-[#F2B400] px-2.5 py-0.5 text-[10px] font-extrabold text-[#17120F] uppercase">
+                    {activeOffers.banners[0].badge}
+                  </span>
+                  <p className="mt-0.5 truncate text-sm font-extrabold">
+                    {activeOffers.banners[0].title}
+                  </p>
+                  {activeOffers.banners[0].subtitle && (
+                    <p className="truncate text-xs text-white/75">
+                      {activeOffers.banners[0].subtitle}
+                    </p>
+                  )}
+                </div>
+              </div>
+              <button
+                onClick={() => scrollToSection('browse-menu', 'menu')}
+                className="min-h-[38px] shrink-0 rounded-full bg-[#F2B400] px-4 text-xs font-extrabold text-[#17120F]"
+              >
+                Order Now
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Cinematic Steaming Table Hero Banner */}
         <CinematicWelcomeBanner
           key={`welcome-${entranceSeq}`}
@@ -734,7 +877,10 @@ export default function App() {
           setActiveHeroIdx={setActiveHeroIdx}
           lastAdded={lastAdded}
           storeStatus={storeStatus}
-          onOpenProduct={(p) => setSelectedProduct(p)}
+          onOpenProduct={(p) => {
+            trackEvent('dish_view', p?.id);
+            setSelectedProduct(p);
+          }}
           onOpenBundle={() => setBundleOpen(true)}
           onOpenFullMenu={() => setFullMenuOpen(true)}
         />
@@ -845,7 +991,10 @@ export default function App() {
                     delay: Math.min(idx * 0.03, 0.24),
                     ease: EASE_OUT,
                   }}
-                  onClick={() => setSelectedProduct(product)}
+                  onClick={() => {
+                    trackEvent('dish_view', product.id);
+                    setSelectedProduct(product);
+                  }}
                   className="group flex cursor-pointer flex-col justify-between rounded-[18px] bg-[var(--card)] p-2.5 soft-card-shadow transition-transform duration-200 hover:-translate-y-1 sm:rounded-[20px] sm:p-3.5"
                 >
                   <div>
@@ -935,7 +1084,13 @@ export default function App() {
           </div>
 
           <div className="mt-4 grid gap-4 md:grid-cols-3">
-            {REAL_COMBOS.map((combo) => (
+            {[
+              ...(activeOffers.combos || []).map((c) => ({
+                ...c,
+                colour: { light: '#5C2D16', dark: '#291207' },
+              })),
+              ...REAL_COMBOS,
+            ].map((combo) => (
               <div
                 key={combo.id}
                 className="flex flex-col justify-between rounded-[24px] p-4 text-white shadow-lg"
@@ -1280,6 +1435,7 @@ export default function App() {
             cart={cart}
             user={user}
             menuOverrides={menuOverrides}
+            customMenuItems={customMenuItems}
             storeSettings={storeSettings}
             onAddToCart={(item) => handleAddToCart(item)}
             onRequireSignIn={() => setSignInGateOpen(true)}

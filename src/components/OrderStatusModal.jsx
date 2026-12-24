@@ -213,6 +213,12 @@ export default function OrderStatusModal({ user, onRequireSignIn, onClose }) {
                     </div>
                     <span className="font-display text-lg">Total ₹{ord.subtotal}</span>
                   </div>
+
+                  {ord.reject_reason && (
+                    <p className="mt-2.5 rounded-[12px] bg-red-500/10 px-3 py-2 text-xs font-semibold text-red-700">
+                      Counter Note: {ord.reject_reason}
+                    </p>
+                  )}
                 </div>
               );
             })}
