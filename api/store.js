@@ -186,8 +186,17 @@ export default async function handler(req, res) {
           upiName: settings.upi_name || 'INDIAN BAKERY',
           fssaiNumber: settings.fssai_number || '',
           manualOpenOverride: settings.manual_open_override,
-          deliveryEnabled: Boolean(settings.delivery_enabled),
+          deliveryEnabled: false,
+          inShopRadiusKm: Number(settings.cod_radius_km ?? 0.5),
           customCakeAdvancePct: Number(settings.custom_cake_advance_pct || 50),
+          loyaltyEnabled: Boolean(settings.loyalty_enabled),
+          loyaltyTargetVisits: Number(settings.loyalty_target_visits || 5),
+          loyaltyRewardText:
+            settings.loyalty_reward_text || 'Free Pastry of your choice at the Counter',
+          googleReviewUrl: settings.google_review_url || '',
+          googleReviewHeadline:
+            settings.google_review_headline ||
+            'Loved our bakes at Indian Bakery? Scan to share an honest Google Review!',
         },
         status,
         menuOverrides,

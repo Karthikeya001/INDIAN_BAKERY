@@ -114,6 +114,8 @@ function LargeCounterOrderCard({ ord, savingKey, onRunAction }) {
             <span className="rounded-full bg-[#17120F] px-3 py-1 text-xs font-extrabold text-[#F2B400]">
               {ord.order_mode}
               {ord.table_number ? ` · ${ord.table_number}` : ''}
+              {ord.guest_count > 1 ? ` · ${ord.guest_count} People` : ''}
+              {ord.dining_preference ? ` · ${ord.dining_preference}` : ''}
             </span>
             {ord.is_eggless_order && (
               <span className="rounded-full bg-emerald-600 px-2.5 py-1 text-[11px] font-extrabold text-white uppercase">

@@ -14,7 +14,6 @@ import {
   Power,
   ShieldAlert,
   Sparkles,
-  Truck,
   XCircle,
 } from 'lucide-react';
 import { EASE_OUT } from '../utils/motion';
@@ -41,7 +40,6 @@ export default function AdminHomeTab({
   const feedback = data?.feedback || [];
 
   const manualMode = settings.manual_open_override || 'auto';
-  const deliveryEnabled = Boolean(settings.delivery_enabled);
   const isShopOpenNow = status.isOpen !== false;
 
   const kitchenQueueCount = useMemo(
@@ -60,8 +58,8 @@ export default function AdminHomeTab({
         id: 'setup-upi',
         priority: 1,
         kind: 'setup',
-        title: 'Add Shop UPI ID so customers can pay',
-        detail: 'Without a UPI ID, customers outside 5 km or ordering custom cakes cannot scan a QR.',
+        title: 'Add Shop UPI ID for Custom Cake Advances',
+        detail: 'Needed for Custom Cake advance payments and bank-app UTR checks.',
         ctaLabel: 'Set UPI ID',
         onClick: () => onNavigateTab('settings'),
       });
@@ -124,20 +122,6 @@ export default function AdminHomeTab({
         successMsg: `Reverted counter to ${labelMap[prevMode]}`,
       },
       'shop_override'
-    );
-  };
-
-  const handleDeliveryToggle = () => {
-    const next = !deliveryEnabled;
-    onRunAction(
-      { action: 'update_settings', deliveryEnabled: next },
-      next ? '5 km Delivery turned ON' : 'Delivery PAUSED for customers',
-      {
-        label: next ? 'Pause Delivery' : 'Turn Delivery On',
-        payload: { action: 'update_settings', deliveryEnabled: !next },
-        successMsg: !next ? '5 km Delivery turned ON' : 'Delivery PAUSED',
-      },
-      'delivery_toggle'
     );
   };
 
@@ -226,46 +210,28 @@ export default function AdminHomeTab({
           </div>
         </div>
 
-        {/* Big Delivery On/Off Switch */}
-        <div className="mt-4 flex items-center justify-between gap-4 rounded-[20px] bg-white/8 p-4">
+        {/* In-Shop Dine-In & Counter Service Badge */}
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-4 rounded-[20px] bg-white/8 p-4">
           <div className="flex min-w-0 items-center gap-3">
-            <div
-              className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl ${
-                deliveryEnabled ? 'bg-emerald-500/20 text-emerald-300' : 'bg-red-500/20 text-red-300'
-              }`}
-            >
-              <Truck className="h-6 w-6" />
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[#F2B400]/20 text-[#F2B400]">
+              <Sparkles className="h-6 w-6" />
             </div>
             <div className="min-w-0">
               <p className="text-sm font-extrabold sm:text-base">
-                5 km Home Delivery {deliveryEnabled ? 'ON' : 'PAUSED'}
+                In-Shop Mode: Dine-In &amp; At-Counter Only
               </p>
               <p className="text-xs text-white/70">
-                {deliveryEnabled
-                  ? 'Accepting delivery orders (10 AM – 9 PM IST)'
-                  : 'Paused — Dine-In & Counter Pickup still work'}
+                Home delivery is disabled. Print Table &amp; Review QRs anytime in Shop &amp; Settings.
               </p>
             </div>
           </div>
 
           <button
             type="button"
-            role="switch"
-            aria-checked={deliveryEnabled}
-            aria-label="Toggle home delivery"
-            disabled={savingKey === 'delivery_toggle'}
-            onClick={handleDeliveryToggle}
-            className={`relative flex h-9 w-16 shrink-0 items-center rounded-full p-1 transition-colors duration-200 disabled:opacity-60 ${
-              deliveryEnabled ? 'bg-emerald-500' : 'bg-red-500/75'
-            }`}
+            onClick={() => onNavigateTab('settings')}
+            className="min-h-[38px] shrink-0 rounded-full bg-[#F2B400] px-4 text-xs font-extrabold text-[#17120F]"
           >
-            <motion.span
-              layout
-              transition={prefersReduced ? { duration: 0 } : { duration: 0.2, ease: EASE_OUT }}
-              className={`h-7 w-7 rounded-full bg-white shadow-md ${
-                deliveryEnabled ? 'ml-auto' : 'mr-auto'
-              }`}
-            />
+            Table &amp; Review QRs →
           </button>
         </div>
       </section>

@@ -58,5 +58,12 @@ export function resolveStoreMeta(storeSettings = null) {
     telHref,
     mapsUrl,
     fssaiNumber: s.fssaiNumber || STORE_INFO.fssaiNumber,
+    inShopRadiusKm: Number(s.inShopRadiusKm ?? s.codRadiusKm ?? 0.5),
+    loyaltyEnabled: Boolean(s.loyaltyEnabled),
+    loyaltyTargetVisits: Number(s.loyaltyTargetVisits || 5),
+    loyaltyRewardText: s.loyaltyRewardText || 'Free Pastry of your choice at the Counter',
+    googleReviewUrl: s.googleReviewUrl || mapsUrl,
+    googleReviewHeadline:
+      s.googleReviewHeadline || 'Loved our bakes at Indian Bakery? Share an honest Google Review!',
   };
 }

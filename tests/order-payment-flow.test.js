@@ -316,24 +316,25 @@ function installStatefulSupabaseMock(opts = {}) {
   };
 }
 
-test('Rule 1: Delivery order is created on server BEFORE UPI payment and returns server paymentQr amount', async () => {
+test('Rule 1: Custom Cake order is created on server BEFORE UPI payment and returns server paymentQr advance', async () => {
   const mock = installStatefulSupabaseMock();
   try {
     const req = {
       method: 'POST',
       headers: {
-        'idempotency-key': 'idem-delivery-before-pay-001',
+        'idempotency-key': 'idem-cake-before-pay-001',
         cookie: makeCookieHeader({ sub: 'u1', name: 'Customer', email: 'c@gmail.com', isOwner: false }),
       },
       body: {
-        orderMode: '5km Delivery',
+        orderMode: 'Custom Cake',
         customerName: 'Customer One',
         customerPhone: '9876543210',
-        deliveryAddress: 'Plot 12, Padmavathi Colony, Mahbubnagar',
+        pickupDate: '2026-12-26',
+        pickupSlot: 'Evening (5 PM – 8 PM)',
         paymentMethod: 'UPI_UTR',
         gpsLat: 16.7535,
         gpsLng: 78.0222,
-        items: [{ id: 'chicken-tikka-roll', qty: 2, selectedSize: 'Classic Roll', selectedVariant: 'Chicken' }],
+        customCake: { occasion: 'Birthday', weightId: 'one', dietary: '100% Eggless', flavour: 'Red Velvet' },
       },
     };
     const res = makeMockRes();
@@ -341,9 +342,10 @@ test('Rule 1: Delivery order is created on server BEFORE UPI payment and returns
 
     assert.equal(res.statusCode, 201);
     assert.equal(res.body.order.payment_status, 'awaiting_upi_payment');
-    assert.equal(res.body.order.subtotal, 80);
-    assert.equal(res.body.paymentQr?.amount, 80);
-    assert.match(res.body.paymentQr?.upiUri || '', /am=80/);
+    assert.equal(res.body.order.subtotal, 700);
+    assert.equal(res.body.order.advance_due, 350);
+    assert.equal(res.body.paymentQr?.amount, 350);
+    assert.match(res.body.paymentQr?.upiUri || '', /am=350/);
 
     // Step 2: attach customer UTR to the existing server order
     const utrRes = makeMockRes();
@@ -363,9 +365,29 @@ test('Rule 1: Delivery order is created on server BEFORE UPI payment and returns
   }
 });
 
-test('Rule 2a: Counter Pickup succeeds at counter without GPS or UPI prepay', async () => {
+test('Rule 2a: Counter Pickup succeeds at counter (with GPS at shop) without UPI prepay and rejects remote unverified request', async () => {
   const mock = installStatefulSupabaseMock();
   try {
+    const remoteReq = {
+      method: 'POST',
+      headers: {
+        'idempotency-key': 'idem-pickup-remote-block',
+        cookie: makeCookieHeader({ sub: 'u2', name: 'Remote User', email: 'r@gmail.com', isOwner: false }),
+      },
+      body: {
+        orderMode: 'Counter Pickup',
+        customerName: 'Remote User',
+        customerPhone: '9876543210',
+        paymentMethod: 'COD',
+        gpsLat: null,
+        gpsLng: null,
+        items: [{ id: 'chicken-tikka-roll', qty: 1, selectedSize: 'Classic Roll', selectedVariant: 'Chicken' }],
+      },
+    };
+    const remoteRes = makeMockRes();
+    await ordersMod.default(remoteReq, remoteRes);
+    assert.equal(remoteRes.statusCode, 403);
+
     const req = {
       method: 'POST',
       headers: {
@@ -377,8 +399,8 @@ test('Rule 2a: Counter Pickup succeeds at counter without GPS or UPI prepay', as
         customerName: 'Pickup User',
         customerPhone: '9876543210',
         paymentMethod: 'COD',
-        gpsLat: null,
-        gpsLng: null,
+        gpsLat: 16.7535,
+        gpsLng: 78.0222,
         items: [{ id: 'chicken-tikka-roll', qty: 1, selectedSize: 'Classic Roll', selectedVariant: 'Chicken' }],
       },
     };
@@ -599,6 +621,8 @@ test('Rule 6: Custom Cake allows valid future IST date/weight/slot (201) and rej
           orderMode: 'Custom Cake',
           customerName: 'Cake Buyer',
           customerPhone: '9876543210',
+          gpsLat: 16.7535,
+          gpsLng: 78.0222,
           pickupDate: '2026-12-26',
           pickupSlot: 'Evening (5 PM – 8 PM)',
           paymentMethod: 'UPI_UTR',
@@ -624,6 +648,8 @@ test('Rule 6: Custom Cake allows valid future IST date/weight/slot (201) and rej
             orderMode: 'Custom Cake',
             customerName: 'Cake Buyer',
             customerPhone: '9876543210',
+            gpsLat: 16.7535,
+            gpsLng: 78.0222,
             pickupDate: '2026-12-26',
             pickupSlot: 'Evening (5 PM – 8 PM)',
             paymentMethod: 'UPI_UTR',
@@ -649,6 +675,8 @@ test('Rule 7: Idempotency key deduplicates retried POST /api/orders into a singl
       orderMode: 'Counter Pickup',
       customerName: 'Retry User',
       customerPhone: '9876543210',
+      gpsLat: 16.7535,
+      gpsLng: 78.0222,
       paymentMethod: 'COD',
       items: [{ id: 'chicken-tikka-roll', qty: 1, selectedSize: 'Classic Roll', selectedVariant: 'Chicken' }],
     };
@@ -689,6 +717,8 @@ test('Rule 8a: Parallel POST /api/orders cannot bypass the 5-order rate limit', 
         orderMode: 'Counter Pickup',
         customerName: 'Burst User',
         customerPhone: '9876543210',
+        gpsLat: 16.7535,
+        gpsLng: 78.0222,
         paymentMethod: 'COD',
         items: [{ id: 'chicken-tikka-roll', qty: 1, selectedSize: 'Classic Roll', selectedVariant: 'Chicken' }],
       },

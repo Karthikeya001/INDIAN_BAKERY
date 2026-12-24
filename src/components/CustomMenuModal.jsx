@@ -6,7 +6,9 @@ import {
   Check,
   CheckCircle2,
   ListFilter,
+  MapPin,
   MessageCircle,
+  Navigation,
   Phone,
   Plus,
   Search,
@@ -23,6 +25,7 @@ import {
   saveCheckoutDraft,
   savePendingOrderAttempt,
 } from '../utils/checkoutStorage';
+import { computeClientZone, requestCustomerLocation } from '../utils/location';
 import { EASE_OUT, PRESS_TAP, SPRING_POP } from '../utils/motion';
 import { buildWhatsAppOrderMessage, getIstTodayDateString } from '../utils/orderMessages';
 import { resolveStoreMeta } from '../utils/storeDisplay';
@@ -53,6 +56,8 @@ export default function CustomMenuModal({
   menuOverrides = {},
   customMenuItems = [],
   storeSettings,
+  tableQrCode = '',
+  tableSig = '',
   onAddToCart,
   onRequireSignIn,
   onOrderCreated,
@@ -99,6 +104,20 @@ export default function CustomMenuModal({
   );
   const [cakeError, setCakeError] = useState('');
   const [cakeSubmitting, setCakeSubmitting] = useState(false);
+  const [gps, setGps] = useState(null);
+  const [gpsBusy, setGpsBusy] = useState(false);
+
+  const cakeZoneInfo = useMemo(
+    () =>
+      computeClientZone({
+        orderMode: 'Custom Cake',
+        viaTableQr: Boolean(tableQrCode),
+        tableVerified: Boolean(tableQrCode && tableSig),
+        gps,
+        settings: storeSettings,
+      }),
+    [tableQrCode, tableSig, gps, storeSettings]
+  );
 
   useEffect(() => {
     saveCheckoutDraft('custom_cake', {
@@ -232,6 +251,10 @@ export default function CustomMenuModal({
       setCakeError('Custom Cake pickup date cannot be in the past.');
       return;
     }
+    if (!cakeZoneInfo.inShopAllowed) {
+      setCakeError('Please scan a Table/Counter QR inside the bakery or tap "Verify Shop GPS" first to submit a Custom Cake booking.');
+      return;
+    }
     if (!user) {
       setCakeError('');
       if (onRequireSignIn) onRequireSignIn();
@@ -253,6 +276,11 @@ export default function CustomMenuModal({
           orderMode: 'Custom Cake',
           customerName: user.name,
           customerPhone: cleanPhone,
+          tableNumber: tableQrCode ? `Table ${tableQrCode}` : '',
+          viaTableQr: Boolean(tableQrCode),
+          tableSig: tableQrCode ? tableSig : '',
+          gpsLat: gps?.lat ?? null,
+          gpsLng: gps?.lng ?? null,
           pickupDate,
           pickupSlot,
           paymentMethod: 'UPI_UTR',
@@ -804,9 +832,41 @@ export default function CustomMenuModal({
                     />
                   </div>
                 ) : (
-                  <div className="rounded-[18px] bg-[var(--surface)] px-4 py-3 text-xs font-semibold text-[var(--ink-muted)]">
-                    Step 1 validates date, slot &amp; weight on the server and locks your ₹{advanceDue}{' '}
-                    advance UPI QR ({advancePct}% of ₹{selectedWeight.est}).
+                  <div className="space-y-2.5 rounded-[18px] bg-[var(--surface)] px-4 py-3 text-xs font-semibold text-[var(--ink-muted)]">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 font-bold text-[var(--ink)]">
+                        <MapPin
+                          className={`h-4 w-4 ${
+                            cakeZoneInfo.inShopAllowed ? 'text-emerald-600' : 'text-amber-700'
+                          }`}
+                        />
+                        {cakeZoneInfo.label}
+                      </span>
+                      {!tableQrCode && (
+                        <button
+                          type="button"
+                          disabled={gpsBusy}
+                          onClick={async () => {
+                            setGpsBusy(true);
+                            try {
+                              setGps(await requestCustomerLocation());
+                            } catch (err) {
+                              setCakeError(err.message || 'Location unavailable.');
+                            } finally {
+                              setGpsBusy(false);
+                            }
+                          }}
+                          className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full bg-[#0E0C0E] px-3 text-[11px] font-bold text-white"
+                        >
+                          <Navigation className="h-3 w-3 text-[#F2B400]" />
+                          <span>{gpsBusy ? 'Checking...' : cakeZoneInfo.inShopAllowed ? 'Shop GPS ✓' : 'Verify Shop GPS'}</span>
+                        </button>
+                      )}
+                    </div>
+                    <p>
+                      Step 1 validates date, slot &amp; weight on the server and locks your ₹{advanceDue}{' '}
+                      advance UPI QR ({advancePct}% of ₹{selectedWeight.est}).
+                    </p>
                   </div>
                 )}
 

@@ -107,7 +107,9 @@ function OrderCard({
             )}
             <span className="rounded-full bg-[#F6F2EB] px-2.5 py-0.5 text-[11px] font-bold text-[#17120F]">
               {ord.order_mode}
-              {ord.table_number ? ` · ${ord.table_number} (claim)` : ''}
+              {ord.table_number ? ` · ${ord.table_number}` : ''}
+              {ord.guest_count > 1 ? ` · ${ord.guest_count} People` : ''}
+              {ord.dining_preference ? ` · ${ord.dining_preference}` : ''}
             </span>
             {ord.is_eggless_order && (
               <span className="rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-extrabold text-white uppercase">

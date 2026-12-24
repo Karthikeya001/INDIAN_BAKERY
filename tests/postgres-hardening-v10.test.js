@@ -321,6 +321,7 @@ test.before(async () => {
     'supabase_upgrade_v8.sql',
     'supabase_upgrade_v9.sql',
     'supabase_upgrade_v10.sql',
+    'supabase_upgrade_v11.sql',
   ];
   for (const file of migrationFiles) {
     const sql = fs.readFileSync(path.join(ROOT, file), 'utf8');
@@ -382,12 +383,21 @@ test.after(async () => {
 });
 
 test('1. Real Postgres: *_atomic functions revoked from public, anon, authenticated (only service_role allowed)', async () => {
-  const fns = [
-    'public.create_order_atomic(text,text,text,text,text,text,text,text,text,text,jsonb,integer,integer,text,text,text,text,double precision,double precision,double precision,text,boolean,text,text,text,boolean,integer,integer)',
-    'public.submit_feedback_atomic(text,text,text,integer,text,text,text,integer)',
-    'public.track_analytics_event_atomic(text,text,text,text,text,text,integer)',
-  ];
-  for (const fn of fns) {
+  const fnsRes = await pool.query(
+    `select oid::regprocedure::text as fn
+     from pg_proc
+     where pronamespace = 'public'::regnamespace
+       and proname in (
+         'create_order_atomic',
+         'submit_feedback_atomic',
+         'track_analytics_event_atomic',
+         'cancel_order_atomic',
+         'verify_upi_payment_atomic',
+         'record_cash_payment_atomic'
+       )`
+  );
+  assert.equal(fnsRes.rows.length, 6);
+  for (const { fn } of fnsRes.rows) {
     const res = await pool.query(
       `select
          has_function_privilege('anon', $1::regprocedure, 'EXECUTE') as anon_exec,
@@ -425,6 +435,9 @@ test('2. Real Postgres: Staff cannot change payment_status directly via update_o
     const row = await pool.query(`select payment_status from public.orders where id = 'IB-PG-PAYSTAT-1'`);
     assert.equal(row.rows[0].payment_status, 'pending_upi_verification');
   } finally {
+    await pool.query(
+      `update public.menu_items set in_stock = true where id in ('chicken-tikka-roll', 'chocolate-melody')`
+    );
     restore();
   }
 });
@@ -457,6 +470,9 @@ test('3. Real Postgres: Cancelling an order with partial money or submitted UTR 
     );
     assert.equal(alerts.rows.length >= 1, true, 'Owner alert must be created for refund review');
   } finally {
+    await pool.query(
+      `update public.menu_items set in_stock = true where id in ('chicken-tikka-roll', 'chocolate-melody')`
+    );
     restore();
   }
 });
@@ -505,6 +521,9 @@ test('4. Real Postgres: cancel, verify, and cash RPCs exist and serialize concur
     assert.equal(codes[0], 200);
     assert.equal(codes[1] >= 400, true);
   } finally {
+    await pool.query(
+      `update public.menu_items set in_stock = true where id in ('chicken-tikka-roll', 'chocolate-melody')`
+    );
     restore();
   }
 });
@@ -529,6 +548,9 @@ test('5. Real Postgres: Block completion until FULL subtotal is received (partia
     const row = await pool.query(`select order_status from public.orders where id = 'IB-PG-CAKE-HALF'`);
     assert.equal(row.rows[0].order_status, 'ready');
   } finally {
+    await pool.query(
+      `update public.menu_items set in_stock = true where id in ('chicken-tikka-roll', 'chocolate-melody')`
+    );
     restore();
   }
 });
@@ -574,6 +596,9 @@ test('6. Real Postgres: Removing staff/revoking sessions disables push subscript
     await pool.query(`update public.staff_members set active = true where email = 'staff@indianbakery.in'`);
     await pool.query(`delete from public.auth_session_controls where email = 'staff@indianbakery.in'`);
   } finally {
+    await pool.query(
+      `update public.menu_items set in_stock = true where id in ('chicken-tikka-roll', 'chocolate-melody')`
+    );
     restore();
   }
 });
@@ -620,6 +645,9 @@ test('7. Real Postgres: WhatsApp/phone changes and adding staff require fresh Go
     );
     assert.equal(addStaffRes.statusCode, 401);
   } finally {
+    await pool.query(
+      `update public.menu_items set in_stock = true where id in ('chicken-tikka-roll', 'chocolate-melody')`
+    );
     restore();
   }
 });
@@ -664,6 +692,9 @@ test('8. Real Postgres: Only the counter app sends heartbeat (GET /admin & non-c
     );
     assert.equal(goodHb.statusCode, 200);
   } finally {
+    await pool.query(
+      `update public.menu_items set in_stock = true where id in ('chicken-tikka-roll', 'chocolate-melody')`
+    );
     restore();
   }
 });
@@ -683,6 +714,8 @@ test('9. Real Postgres: Cap order value & quantity, limit unpaid orders per phon
           orderMode: 'Counter Pickup',
           customerName: 'Cap Tester',
           customerPhone: '9111111111',
+          gpsLat: 16.754,
+          gpsLng: 78.023,
           paymentMethod: 'COD',
           items: [
             { id: 'fresh-fruit-cake', qty: 20, selectedSize: '1.5 Kg Party', selectedVariant: 'Classic' },
@@ -704,6 +737,8 @@ test('9. Real Postgres: Cap order value & quantity, limit unpaid orders per phon
           orderMode: 'Counter Pickup',
           customerName: 'Cap Tester',
           customerPhone: '9111111112',
+          gpsLat: 16.754,
+          gpsLng: 78.023,
           paymentMethod: 'COD',
           items: [{ id: 'fresh-fruit-cake', qty: 15, selectedSize: '1.5 Kg Party', selectedVariant: 'Classic' }],
         },
@@ -726,6 +761,8 @@ test('9. Real Postgres: Cap order value & quantity, limit unpaid orders per phon
             orderMode: 'Counter Pickup',
             customerName: 'Same Phone',
             customerPhone: '9888877777',
+            gpsLat: 16.754,
+            gpsLng: 78.023,
             paymentMethod: 'COD',
             items: [{ id: 'chocolate-melody', qty: 1, selectedSize: '1 Piece', selectedVariant: 'Classic' }],
           },
@@ -743,6 +780,8 @@ test('9. Real Postgres: Cap order value & quantity, limit unpaid orders per phon
           orderMode: 'Counter Pickup',
           customerName: 'Same Phone 3',
           customerPhone: '9888877777',
+          gpsLat: 16.754,
+          gpsLng: 78.023,
           paymentMethod: 'COD',
           items: [{ id: 'chocolate-melody', qty: 1, selectedSize: '1 Piece', selectedVariant: 'Classic' }],
         },
@@ -767,6 +806,8 @@ test('9. Real Postgres: Cap order value & quantity, limit unpaid orders per phon
           customCake: { weightId: 'half', occasion: 'Birthday', flavour: 'Truffle', dietary: '100% Eggless' },
           customerName: 'Utr Limiter',
           customerPhone: '9777766666',
+          gpsLat: 16.754,
+          gpsLng: 78.023,
           paymentMethod: 'UPI_UTR',
         },
       },
@@ -790,6 +831,9 @@ test('9. Real Postgres: Cap order value & quantity, limit unpaid orders per phon
     );
     assert.equal(thirdUtrRes.statusCode, 429, '3rd UTR resubmission must be rate-limited');
   } finally {
+    await pool.query(
+      `update public.menu_items set in_stock = true where id in ('chicken-tikka-roll', 'chocolate-melody')`
+    );
     restore();
   }
 });
@@ -816,16 +860,185 @@ test('10. Real Postgres: Bulk sold-out alerts the owner in owner_alerts', async 
     );
     assert.equal(alerts.rows.length >= 1, true, 'Bulk sold-out must create an owner_alerts row');
   } finally {
+    await pool.query(
+      `update public.menu_items set in_stock = true where id in ('chicken-tikka-roll', 'chocolate-melody')`
+    );
     restore();
   }
 });
 
-test('11. Real Postgres: supabase_upgrade_v10.sql is safely idempotent when run a second time', async () => {
-  const v10Sql = fs.readFileSync(path.join(ROOT, 'supabase_upgrade_v10.sql'), 'utf8');
-  await pool.query(v10Sql);
+test('11. Real Postgres: supabase_upgrade_v10.sql & v11.sql are safely idempotent when run twice', async () => {
+  for (const file of ['supabase_upgrade_v10.sql', 'supabase_upgrade_v11.sql']) {
+    const sql = fs.readFileSync(path.join(ROOT, file), 'utf8');
+    await pool.query(sql);
+  }
   const colCheck = await pool.query(
     `select column_name from information_schema.columns
-     where table_schema = 'public' and table_name = 'orders' and column_name = 'utr_submit_count'`
+     where table_schema = 'public' and table_name = 'orders' and column_name in ('utr_submit_count', 'guest_count', 'dining_preference')`
   );
-  assert.equal(colCheck.rows.length, 1);
+  assert.equal(colCheck.rows.length, 3);
+});
+
+test('12. Real Postgres: Delivery disabled (400), remote orders blocked (403), and menu store stays open to all', async () => {
+  const restore = installRealPostgresFetchBridge(pool);
+  try {
+    const custCookie = makeJwtCookie({ sub: 'cust-pg-remote', name: 'Remote', email: 'rem@gmail.com' });
+
+    const delivRes = makeMockRes();
+    await ordersMod.default(
+      {
+        method: 'POST',
+        headers: { cookie: custCookie, 'idempotency-key': 'idem-no-deliv-1' },
+        body: {
+          orderMode: '5km Delivery',
+          customerName: 'Remote',
+          customerPhone: '9876500001',
+          gpsLat: 16.754,
+          gpsLng: 78.023,
+          paymentMethod: 'UPI_UTR',
+          items: [{ id: 'chocolate-melody', qty: 1, selectedSize: '1 Piece', selectedVariant: 'Classic' }],
+        },
+      },
+      delivRes
+    );
+    assert.equal(delivRes.statusCode, 400);
+
+    const outOfAreaRes = makeMockRes();
+    await ordersMod.default(
+      {
+        method: 'POST',
+        headers: { cookie: custCookie, 'idempotency-key': 'idem-out-area-1' },
+        body: {
+          orderMode: 'Counter Pickup',
+          customerName: 'Remote',
+          customerPhone: '9876500002',
+          gpsLat: 17.385,
+          gpsLng: 78.4867,
+          paymentMethod: 'COD',
+          items: [{ id: 'chocolate-melody', qty: 1, selectedSize: '1 Piece', selectedVariant: 'Classic' }],
+        },
+      },
+      outOfAreaRes
+    );
+    assert.equal(outOfAreaRes.statusCode, 403);
+  } finally {
+    await pool.query(
+      `update public.menu_items set in_stock = true where id in ('chicken-tikka-roll', 'chocolate-melody')`
+    );
+    restore();
+  }
+});
+
+test('13. Real Postgres: Signed Table QR bypasses GPS check and stores guest_count + dining_preference', async () => {
+  const restore = installRealPostgresFetchBridge(pool);
+  try {
+    const ownerCookie = makeJwtCookie({ sub: 'o1', name: 'Owner', email: 'owner@indianbakery.in' });
+    const qrRes = makeMockRes();
+    await adminMod.default(
+      {
+        method: 'POST',
+        headers: { cookie: ownerCookie },
+        body: { action: 'sign_table_qr', tableCode: '5' },
+      },
+      qrRes
+    );
+    assert.equal(qrRes.statusCode, 200);
+    assert.ok(qrRes.body.sig);
+
+    const custCookie = makeJwtCookie({ sub: 'cust-pg-dinein', name: 'Diner', email: 'diner@gmail.com' });
+    const orderRes = makeMockRes();
+    await ordersMod.default(
+      {
+        method: 'POST',
+        headers: { cookie: custCookie, 'idempotency-key': 'idem-dinein-qr-1' },
+        body: {
+          orderMode: 'Dine-In',
+          customerName: 'Diner',
+          customerPhone: '9876500003',
+          tableNumber: 'Table 5',
+          guestCount: 4,
+          diningPreference: 'Takeaway Parcel',
+          viaTableQr: true,
+          tableSig: qrRes.body.sig,
+          paymentMethod: 'COD',
+          items: [{ id: 'chocolate-melody', qty: 2, selectedSize: '1 Piece', selectedVariant: 'Classic' }],
+        },
+      },
+      orderRes
+    );
+    assert.equal(orderRes.statusCode, 201);
+    assert.equal(orderRes.body.order.location_zone, 'table_qr');
+    assert.equal(orderRes.body.order.guest_count, 4);
+    assert.equal(orderRes.body.order.dining_preference, 'Takeaway Parcel');
+  } finally {
+    await pool.query(
+      `update public.menu_items set in_stock = true where id in ('chicken-tikka-roll', 'chocolate-melody')`
+    );
+    restore();
+  }
+});
+
+test('14. Real Postgres: Owner Loyalty settings, paid visit stamp progress, Birthday save & Google Review QR settings', async () => {
+  const restore = installRealPostgresFetchBridge(pool);
+  try {
+    const ownerCookie = makeJwtCookie({ sub: 'o1', name: 'Owner', email: 'owner@indianbakery.in' });
+    const setRes = makeMockRes();
+    await adminMod.default(
+      {
+        method: 'POST',
+        headers: { cookie: ownerCookie },
+        body: {
+          action: 'update_settings',
+          loyaltyEnabled: true,
+          loyaltyTargetVisits: 3,
+          loyaltyRewardText: 'Free Honey Pastry on your 3rd visit',
+          googleReviewUrl: 'https://g.page/r/indianbakery/review',
+          googleReviewHeadline: 'Scan to leave an honest review!',
+        },
+      },
+      setRes
+    );
+    assert.equal(setRes.statusCode, 200);
+    assert.equal(setRes.body.settings.loyalty_enabled, true);
+    assert.equal(setRes.body.settings.google_review_url, 'https://g.page/r/indianbakery/review');
+
+    const custCookie = makeJwtCookie({ sub: 'cust-pg-loyal', name: 'Loyal Guest', email: 'loyal@gmail.com' });
+    await pool.query(
+      `insert into public.customers (sub, email, name, phone)
+       values ('cust-pg-loyal', 'loyal@gmail.com', 'Loyal Guest', '9876500004')
+       on conflict (sub) do nothing`
+    );
+    await pool.query(
+      `insert into public.orders (id, customer_sub, customer_name, customer_email, customer_phone, order_mode, items, subtotal, payment_method, payment_status, order_status)
+       values
+         ('IB-LOY-1', 'cust-pg-loyal', 'Loyal Guest', 'loyal@gmail.com', '9876500004', 'Counter Pickup', '[]'::jsonb, 40, 'COD', 'paid', 'completed'),
+         ('IB-LOY-2', 'cust-pg-loyal', 'Loyal Guest', 'loyal@gmail.com', '9876500004', 'Dine-In', '[]'::jsonb, 60, 'COD', 'paid', 'completed')`
+    );
+
+    const bdayRes = makeMockRes();
+    await ordersMod.default(
+      {
+        method: 'PATCH',
+        headers: { cookie: custCookie },
+        body: { action: 'save_birthday', birthdayMmdd: '08-14', birthdayOptIn: true },
+      },
+      bdayRes
+    );
+    assert.equal(bdayRes.statusCode, 200);
+
+    const getOrdersRes = makeMockRes();
+    await ordersMod.default({ method: 'GET', headers: { cookie: custCookie } }, getOrdersRes);
+    assert.equal(getOrdersRes.statusCode, 200);
+    assert.equal(getOrdersRes.body.loyalty.enabled, true);
+    assert.equal(getOrdersRes.body.loyalty.completedVisits, 2);
+    assert.equal(getOrdersRes.body.loyalty.progressInCycle, 2);
+    assert.equal(getOrdersRes.body.loyalty.rewardReady, false);
+    assert.equal(getOrdersRes.body.customerProfile.birthdayMmdd, '08-14');
+    assert.equal(getOrdersRes.body.customerProfile.birthdayOptIn, true);
+  } finally {
+    await pool.query(
+      `update public.menu_items set in_stock = true where id in ('chicken-tikka-roll', 'chocolate-melody')`
+    );
+    restore();
+  }
 });

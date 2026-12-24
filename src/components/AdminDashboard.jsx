@@ -165,12 +165,12 @@ export default function AdminDashboard({
           shopAddress: json.settings.shop_address || '',
           shortAddress: json.settings.short_address || '',
           hoursCounter: json.settings.hours_counter || '10:00 AM – 12:00 AM (Mon – Sun)',
-          hoursDelivery: json.settings.hours_delivery || '10:00 AM – 9:00 PM (15 km UPI delivery)',
+          hoursDelivery: json.settings.hours_delivery || 'Dine-In & At-Counter Only (No Delivery)',
           whatsappNumber: json.settings.whatsapp_number || '919666669169',
           phoneDisplay: json.settings.phone_display || '096666 69169',
           manualOpenOverride: json.settings.manual_open_override || 'auto',
-          deliveryEnabled: Boolean(json.settings.delivery_enabled),
-          codRadiusKm: String(json.settings.cod_radius_km ?? 5),
+          deliveryEnabled: false,
+          codRadiusKm: String(json.settings.cod_radius_km ?? 0.5),
           prepayRadiusKm: String(json.settings.prepay_radius_km ?? 15),
           shopLat: String(json.settings.shop_lat ?? 16.753488),
           shopLng: String(json.settings.shop_lng ?? 78.022172),
@@ -178,6 +178,14 @@ export default function AdminDashboard({
           upiName: json.settings.upi_name || 'INDIAN BAKERY',
           fssaiNumber: json.settings.fssai_number || '',
           customCakeAdvancePct: String(json.settings.custom_cake_advance_pct ?? 50),
+          loyaltyEnabled: Boolean(json.settings.loyalty_enabled),
+          loyaltyTargetVisits: String(json.settings.loyalty_target_visits ?? 5),
+          loyaltyRewardText:
+            json.settings.loyalty_reward_text || 'Free Pastry of your choice at the Counter',
+          googleReviewUrl: json.settings.google_review_url || '',
+          googleReviewHeadline:
+            json.settings.google_review_headline ||
+            'Loved our bakes at Indian Bakery? Scan to share an honest Google Review!',
         });
       }
     } catch {

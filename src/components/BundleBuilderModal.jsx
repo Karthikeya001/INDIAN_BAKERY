@@ -32,7 +32,9 @@ import RollingNumber from './RollingNumber';
 import UpiQrCard from './UpiQrCard';
 import VegMark from './VegMark';
 
-const ORDER_MODES = ['Dine-In', 'Counter Pickup', '5km Delivery'];
+const ORDER_MODES = ['Dine-In', 'Counter Pickup'];
+const TABLE_QUICK_PICKS = ['Table 1', 'Table 2', 'Table 3', 'Table 4', 'Table 5', 'Table 6', 'Counter'];
+const GUEST_QUICK_PICKS = [1, 2, 3, 4, 5, 6];
 
 function makeClientIdempotencyKey() {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -61,15 +63,21 @@ export default function BundleBuilderModal({
   const initialDraft = useMemo(() => loadCheckoutDraft('tray') || {}, []);
   const initialPending = useMemo(() => loadPendingOrderAttempt('tray'), []);
 
-  const [orderMode, setOrderMode] = useState(
-    tableQrCode ? 'Dine-In' : initialDraft.orderMode || 'Counter Pickup'
-  );
+  const [orderMode, setOrderMode] = useState(() => {
+    if (tableQrCode) return 'Dine-In';
+    return initialDraft.orderMode === 'Dine-In' ? 'Dine-In' : 'Counter Pickup';
+  });
   const [customerName, setCustomerName] = useState(initialDraft.customerName || user?.name || '');
   const [customerPhone, setCustomerPhone] = useState(initialDraft.customerPhone || '');
   const [tableNumber, setTableNumber] = useState(
     tableQrCode ? `Table ${tableQrCode}` : initialDraft.tableNumber || ''
   );
-  const [deliveryAddress, setDeliveryAddress] = useState(initialDraft.deliveryAddress || '');
+  const [guestCount, setGuestCount] = useState(() => Math.max(1, Number(initialDraft.guestCount || 2)));
+  const [diningPreference, setDiningPreference] = useState(
+    () =>
+      initialDraft.diningPreference ||
+      (tableQrCode ? 'Eat at Table' : 'Takeaway Parcel')
+  );
   const [orderNote, setOrderNote] = useState(initialDraft.orderNote || '');
   const [idempotencyKey, setIdempotencyKey] = useState(() => makeClientIdempotencyKey());
 
@@ -105,10 +113,11 @@ export default function BundleBuilderModal({
       customerName,
       customerPhone,
       tableNumber,
-      deliveryAddress,
+      guestCount,
+      diningPreference,
       orderNote,
     });
-  }, [orderMode, customerName, customerPhone, tableNumber, deliveryAddress, orderNote]);
+  }, [orderMode, customerName, customerPhone, tableNumber, guestCount, diningPreference, orderNote]);
 
   useEffect(() => {
     if (pendingUpiOrder) {
@@ -134,18 +143,19 @@ export default function BundleBuilderModal({
     }
   }, [cartSignature, orderMode, pendingUpiOrder]);
 
-  const isCounterMode = orderMode === 'Dine-In' || orderMode === 'Counter Pickup';
-  const paymentMethod = isCounterMode ? 'COD' : 'UPI_UTR';
+  const isCounterMode = true;
+  const paymentMethod = 'COD';
 
   const zoneInfo = useMemo(
     () =>
       computeClientZone({
         orderMode,
-        viaTableQr: Boolean(tableQrCode && orderMode === 'Dine-In'),
+        viaTableQr: Boolean(tableQrCode),
+        tableVerified: Boolean(tableQrCode && tableSig),
         gps,
         settings: storeSettings,
       }),
-    [orderMode, tableQrCode, gps, storeSettings]
+    [orderMode, tableQrCode, tableSig, gps, storeSettings]
   );
 
   const cartItemsList = useMemo(() => cart.map((c) => ({ ...c, inCart: true })), [cart]);
@@ -169,9 +179,7 @@ export default function BundleBuilderModal({
   const subtotal = cart.reduce((sum, item) => sum + item.unitPrice * item.qty, 0);
 
   const isStoreOpen = storeStatus?.isOpen !== false && !storeStatus?.orderingPaused;
-  const isDeliveryOpen = storeStatus?.isDeliveryOpen !== false && !storeStatus?.orderingPaused;
-  const deliveryBlockedByZoneOrHour =
-    orderMode === '5km Delivery' && (!isDeliveryOpen || !zoneInfo.deliveryAllowed);
+  const notAtCounterYet = !zoneInfo.inShopAllowed;
 
   const dynamicTitle = useMemo(() => {
     if (readyWhatsAppOrder) return `Order Sent · ${readyWhatsAppOrder.order.id}`;
@@ -223,24 +231,14 @@ export default function BundleBuilderModal({
       return;
     }
     if (orderMode === 'Dine-In' && !tableNumber.trim()) {
-      setFormError('Please enter your table or counter token number for Dine-In.');
+      setFormError('Please pick which table your order should be served to.');
       return;
     }
-    if (orderMode === '5km Delivery') {
-      if (!isDeliveryOpen) {
-        setFormError('Web Delivery runs 10 AM – 9 PM. Counter Pickup & Dine-In are open till 12 AM.');
-        return;
-      }
-      if (!zoneInfo.deliveryAllowed) {
-        setFormError(
-          `Delivery requires GPS within ${storeSettings?.prepayRadiusKm ?? 15} km. Switch to Counter Pickup to pay at counter.`
-        );
-        return;
-      }
-      if (deliveryAddress.trim().length < 8) {
-        setFormError('Please enter a complete Mahbubnagar delivery address.');
-        return;
-      }
+    if (!zoneInfo.inShopAllowed) {
+      setFormError(
+        'Ordering works only inside Indian Bakery (scan a Table/Counter QR or tap "Verify at Shop" GPS).'
+      );
+      return;
     }
 
     if (!user) {
@@ -265,10 +263,11 @@ export default function BundleBuilderModal({
           customerName: cleanName,
           customerPhone: digitsPhone,
           tableNumber: tableNumber.trim(),
-          deliveryAddress: deliveryAddress.trim(),
+          guestCount: orderMode === 'Dine-In' ? guestCount : 1,
+          diningPreference,
           notes: orderNote.trim(),
-          viaTableQr: Boolean(tableQrCode && orderMode === 'Dine-In'),
-          tableSig: tableQrCode && orderMode === 'Dine-In' ? tableSig : '',
+          viaTableQr: Boolean(tableQrCode),
+          tableSig: tableQrCode ? tableSig : '',
           gpsLat: gps?.lat ?? null,
           gpsLng: gps?.lng ?? null,
           paymentMethod,
@@ -304,6 +303,8 @@ export default function BundleBuilderModal({
         customerName: cleanName,
         customerPhone: digitsPhone,
         tableNumber: tableNumber.trim(),
+        guestCount: orderMode === 'Dine-In' ? guestCount : 1,
+        diningPreference,
         locationClaim: zoneInfo.label,
       });
       const waUrl = `https://wa.me/${meta.whatsappNumber}?text=${encodeURIComponent(waText)}`;
@@ -358,7 +359,9 @@ export default function BundleBuilderModal({
         order: data.order,
         customerName: data.order.customer_name,
         customerPhone: data.order.customer_phone,
-        deliveryAddress: data.order.delivery_address,
+        tableNumber: data.order.table_number,
+        guestCount: data.order.guest_count,
+        diningPreference: data.order.dining_preference,
         locationClaim: zoneInfo.label,
       });
       const waUrl = `https://wa.me/${meta.whatsappNumber}?text=${encodeURIComponent(waText)}`;
@@ -545,16 +548,20 @@ export default function BundleBuilderModal({
               </div>
             )}
 
-            {/* Order Mode Segmented Switcher */}
+            {/* Order Mode Segmented Switcher (In-Shop Only: Dine-In or At Counter) */}
             <div className="mt-5 flex gap-1.5 rounded-full bg-[var(--surface)] p-1.5">
               {ORDER_MODES.map((mode) => {
                 const active = orderMode === mode;
-                const disabledDelivery = mode === '5km Delivery' && !isDeliveryOpen;
                 return (
                   <button
                     key={mode}
                     onClick={() => {
                       setOrderMode(mode);
+                      if (mode === 'Counter Pickup' && diningPreference === 'Eat at Table') {
+                        setDiningPreference('Takeaway Parcel');
+                      } else if (mode === 'Dine-In' && diningPreference === 'Takeaway Parcel' && !initialDraft.diningPreference) {
+                        setDiningPreference('Eat at Table');
+                      }
                       setFormError('');
                     }}
                     className="relative min-h-[42px] flex-1 rounded-full px-2 text-xs font-bold transition"
@@ -568,11 +575,10 @@ export default function BundleBuilderModal({
                     )}
                     <span
                       className={`relative z-10 ${
-                        active ? 'text-white' : disabledDelivery ? 'text-[var(--ink-muted)]' : 'text-[var(--ink)]'
+                        active ? 'text-white' : 'text-[var(--ink)]'
                       }`}
                     >
-                      {mode}
-                      {disabledDelivery ? ' (9 PM)' : ''}
+                      {mode === 'Dine-In' ? 'Dine-In (Table)' : 'At Counter / Takeaway'}
                     </span>
                   </button>
                 );
@@ -705,19 +711,25 @@ export default function BundleBuilderModal({
               </div>
             )}
 
-            {/* Payment Policy & GPS Claim Card */}
-            <div className="mt-5 rounded-[20px] border border-black/10 bg-[var(--card)] p-4 soft-card-shadow">
+            {/* In-Shop Verification Card (Menu open everywhere; ordering at Dine-In / Counter only) */}
+            <div
+              className={`mt-5 rounded-[20px] border p-4 soft-card-shadow ${
+                zoneInfo.inShopAllowed
+                  ? 'border-emerald-600/30 bg-emerald-500/10'
+                  : 'border-amber-500/40 bg-amber-500/12'
+              }`}
+            >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-2">
                   <MapPin
                     className={`h-4 w-4 shrink-0 ${
-                      isCounterMode || zoneInfo.deliveryAllowed ? 'text-emerald-600' : 'text-amber-600'
+                      zoneInfo.inShopAllowed ? 'text-emerald-600' : 'text-amber-700'
                     }`}
                   />
                   <span className="text-xs font-extrabold">{zoneInfo.label}</span>
                 </div>
 
-                {orderMode === '5km Delivery' && (
+                {!tableQrCode && (
                   <button
                     type="button"
                     onClick={handleDetectGps}
@@ -725,21 +737,27 @@ export default function BundleBuilderModal({
                     className="flex min-h-[36px] items-center gap-1.5 rounded-full bg-[#0E0C0E] px-3.5 text-[11px] font-bold text-white transition hover:opacity-85 disabled:opacity-50"
                   >
                     <Navigation className="h-3 w-3 text-[#F2B400]" />
-                    <span>{gpsBusy ? 'Locating...' : gps ? 'Refresh GPS' : 'Share Delivery GPS'}</span>
+                    <span>
+                      {gpsBusy
+                        ? 'Checking Shop GPS...'
+                        : zoneInfo.inShopAllowed
+                          ? 'Refresh Shop GPS ✓'
+                          : 'Verify I’m at Counter (GPS)'}
+                    </span>
                   </button>
                 )}
               </div>
               {gpsMsg && <p className="mt-1.5 text-[11px] font-semibold text-[var(--ink-muted)]">{gpsMsg}</p>}
               <p className="mt-1 text-[11px] text-[var(--ink-muted)]">
-                Dine-In &amp; Counter Pickup are paid at the counter after staff confirm. 5 km
-                Delivery &amp; Custom Cakes require advance UPI payment.
+                Ordering is exclusively for guests inside Indian Bakery (Dine-In &amp; Counter).
+                Scan your Table QR or confirm GPS at the shop to place your order.
               </p>
             </div>
 
             {/* Customer Details Form */}
             <div className="mt-4 space-y-3 rounded-[20px] bg-[var(--card)] p-4 soft-card-shadow">
               <p className="text-xs font-bold tracking-wider text-[var(--ink-muted)] uppercase">
-                Customer &amp; Order Details ({orderMode})
+                Guest &amp; Service Details ({orderMode === 'Dine-In' ? 'Dine-In' : 'At Counter'})
               </p>
               <div className="grid gap-3 sm:grid-cols-2">
                 <div>
@@ -774,43 +792,90 @@ export default function BundleBuilderModal({
                 </div>
 
                 {orderMode === 'Dine-In' && (
-                  <div>
-                    <label htmlFor="order-table" className="mb-1 block text-[11px] font-bold">
-                      Table / Counter # (Claim) *
-                    </label>
-                    <input
-                      id="order-table"
-                      type="text"
-                      maxLength={20}
-                      value={tableNumber}
-                      readOnly={Boolean(tableQrCode)}
-                      onChange={(e) => setTableNumber(e.target.value)}
-                      placeholder="e.g. Table 4"
-                      className="min-h-[44px] w-full rounded-[14px] bg-[var(--surface)] px-3.5 text-sm font-semibold text-[var(--ink)] read-only:opacity-80 focus:outline-2 focus:outline-[var(--accent)]"
-                    />
-                  </div>
+                  <>
+                    <div className="sm:col-span-2">
+                      <span className="mb-1.5 block text-[11px] font-bold">
+                        How Many People With You? *
+                      </span>
+                      <div className="flex flex-wrap gap-1.5">
+                        {GUEST_QUICK_PICKS.map((n) => (
+                          <button
+                            key={n}
+                            type="button"
+                            onClick={() => setGuestCount(n)}
+                            className={`min-h-[38px] min-w-[44px] rounded-full px-3 text-xs font-extrabold transition ${
+                              guestCount === n
+                                ? 'bg-[#0E0C0E] text-[#F2B400] shadow'
+                                : 'bg-[var(--surface)] text-[var(--ink)]'
+                            }`}
+                          >
+                            {n === 6 ? '6+ People' : `${n} ${n === 1 ? 'Person' : 'People'}`}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="sm:col-span-2">
+                      <label htmlFor="order-table" className="mb-1.5 block text-[11px] font-bold">
+                        Serve to Which Table? *
+                      </label>
+                      {!tableQrCode && (
+                        <div className="mb-2 flex flex-wrap gap-1.5">
+                          {TABLE_QUICK_PICKS.map((tbl) => (
+                            <button
+                              key={tbl}
+                              type="button"
+                              onClick={() => setTableNumber(tbl)}
+                              className={`min-h-[34px] rounded-full px-3 text-[11px] font-extrabold transition ${
+                                tableNumber === tbl
+                                  ? 'bg-[#0E0C0E] text-[#F2B400]'
+                                  : 'bg-[var(--surface)] text-[var(--ink)]'
+                              }`}
+                            >
+                              {tbl}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      <input
+                        id="order-table"
+                        type="text"
+                        maxLength={20}
+                        value={tableNumber}
+                        readOnly={Boolean(tableQrCode)}
+                        onChange={(e) => setTableNumber(e.target.value)}
+                        placeholder="Tap a table above or type Table #"
+                        className="min-h-[44px] w-full rounded-[14px] bg-[var(--surface)] px-3.5 text-sm font-semibold text-[var(--ink)] read-only:opacity-80 focus:outline-2 focus:outline-[var(--accent)]"
+                      />
+                    </div>
+                  </>
                 )}
 
-                {orderMode === '5km Delivery' && (
-                  <div>
-                    <label htmlFor="order-address" className="mb-1 block text-[11px] font-bold">
-                      Mahbubnagar Address *
-                    </label>
-                    <input
-                      id="order-address"
-                      type="text"
-                      maxLength={180}
-                      value={deliveryAddress}
-                      onChange={(e) => setDeliveryAddress(e.target.value)}
-                      placeholder="House no, street, landmark..."
-                      className="min-h-[44px] w-full rounded-[14px] bg-[var(--surface)] px-3.5 text-sm font-semibold text-[var(--ink)] focus:outline-2 focus:outline-[var(--accent)]"
-                    />
+                <div className="sm:col-span-2">
+                  <span className="mb-1.5 block text-[11px] font-bold">
+                    Eat Here or Take Away (Parcel)?
+                  </span>
+                  <div className="grid grid-cols-2 gap-2">
+                    {['Eat at Table', 'Takeaway Parcel'].map((pref) => (
+                      <button
+                        key={pref}
+                        type="button"
+                        onClick={() => setDiningPreference(pref)}
+                        className={`min-h-[42px] rounded-[14px] px-3 text-xs font-extrabold transition ${
+                          diningPreference === pref
+                            ? 'bg-[#0E0C0E] text-[#F2B400] shadow'
+                            : 'bg-[var(--surface)] text-[var(--ink)]'
+                        }`}
+                      >
+                        {pref === 'Eat at Table' ? '🍽️ Eat at Table' : '🛍️ Take Away (Parcel)'}
+                      </button>
+                    ))}
                   </div>
-                )}
+                </div>
 
-                <div className={orderMode === 'Counter Pickup' ? 'sm:col-span-2' : ''}>
+                <div className="sm:col-span-2">
                   <label htmlFor="order-note" className="mb-1 block text-[11px] font-bold">
-                    Kitchen / Dietary Note (Optional)
+                    Anything Else? (Optional — Eggless, Spice, Extra Plates)
                   </label>
                   <input
                     id="order-note"
@@ -818,7 +883,7 @@ export default function BundleBuilderModal({
                     maxLength={160}
                     value={orderNote}
                     onChange={(e) => setOrderNote(e.target.value)}
-                    placeholder="e.g. 100% eggless, less spicy, extra ketchup"
+                    placeholder="e.g. 100% eggless, less spicy, extra plates / ketchup"
                     className="min-h-[44px] w-full rounded-[14px] bg-[var(--surface)] px-3.5 text-sm font-semibold text-[var(--ink)] focus:outline-2 focus:outline-[var(--accent)]"
                   />
                 </div>
@@ -876,7 +941,7 @@ export default function BundleBuilderModal({
                 ) : (
                   <>
                     <Lock className="h-4 w-4 shrink-0 text-[#F2B400]" />
-                    <span>Google Sign-In required to place counter or delivery orders</span>
+                    <span>Google Sign-In required to place in-shop counter orders</span>
                   </>
                 )}
               </div>
@@ -884,7 +949,7 @@ export default function BundleBuilderModal({
               <div className="flex flex-col gap-2.5 sm:flex-row">
                 <motion.button
                   whileTap={PRESS_TAP}
-                  disabled={cart.length === 0 || !isStoreOpen || deliveryBlockedByZoneOrHour || submitting}
+                  disabled={cart.length === 0 || !isStoreOpen || notAtCounterYet || submitting}
                   onClick={handleSubmitOrder}
                   className="flex min-h-[50px] flex-1 items-center justify-center gap-2 rounded-full bg-emerald-600 px-5 py-3 text-sm font-bold text-white shadow-lg transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-40"
                 >

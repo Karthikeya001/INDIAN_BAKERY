@@ -111,7 +111,7 @@ export default async function handler(req, res) {
     let { data, error } = await sb
       .from('orders')
       .select(
-        'id, order_mode, table_number, delivery_address, items, subtotal, advance_due, payment_method, upi_utr, payment_status, order_status, reject_reason, distance_km, location_zone, pickup_date, pickup_slot, is_eggless_order, created_at'
+        'id, order_mode, table_number, guest_count, dining_preference, items, subtotal, advance_due, payment_method, upi_utr, payment_status, order_status, reject_reason, distance_km, location_zone, pickup_date, pickup_slot, is_eggless_order, created_at'
       )
       .eq('customer_sub', user.sub)
       .order('created_at', { ascending: false })
@@ -121,7 +121,7 @@ export default async function handler(req, res) {
       ({ data, error } = await sb
         .from('orders')
         .select(
-          'id, order_mode, table_number, delivery_address, items, subtotal, advance_due, payment_method, payment_status, order_status, distance_km, location_zone, pickup_date, pickup_slot, is_eggless_order, created_at'
+          'id, order_mode, table_number, items, subtotal, advance_due, payment_method, payment_status, order_status, distance_km, location_zone, pickup_date, pickup_slot, is_eggless_order, created_at'
         )
         .eq('customer_sub', user.sub)
         .order('created_at', { ascending: false })
@@ -131,7 +131,56 @@ export default async function handler(req, res) {
     if (error) {
       return res.status(500).json({ error: 'Could not load your orders.' });
     }
-    return res.status(200).json({ orders: data || [] });
+
+    // Load real verified visit count & birthday profile + live loyalty settings
+    let loyalty = {
+      enabled: false,
+      targetVisits: 5,
+      rewardText: 'Free Pastry of your choice at the Counter',
+      completedVisits: 0,
+      progressInCycle: 0,
+      rewardReady: false,
+    };
+    let customerProfile = { birthdayMmdd: '', birthdayOptIn: false };
+
+    try {
+      const [{ settings }, { data: custRow }, { data: completedRows }] = await Promise.all([
+        getStoreSettingsStrict(sb),
+        sb
+          .from('customers')
+          .select('birthday_mmdd, birthday_opt_in')
+          .eq('sub', user.sub)
+          .maybeSingle(),
+        sb
+          .from('orders')
+          .select('id')
+          .eq('customer_sub', user.sub)
+          .eq('order_status', 'completed')
+          .eq('payment_status', 'paid'),
+      ]);
+
+      const completedVisits = Array.isArray(completedRows) ? completedRows.length : 0;
+      const targetVisits = Math.max(2, Number(settings?.loyalty_target_visits || 5));
+      const progressInCycle = completedVisits === 0 ? 0 : completedVisits % targetVisits || targetVisits;
+      loyalty = {
+        enabled: Boolean(settings?.loyalty_enabled),
+        targetVisits,
+        rewardText: settings?.loyalty_reward_text || 'Free Pastry of your choice at the Counter',
+        completedVisits,
+        progressInCycle,
+        rewardReady: Boolean(settings?.loyalty_enabled) && completedVisits > 0 && completedVisits % targetVisits === 0,
+      };
+      if (custRow) {
+        customerProfile = {
+          birthdayMmdd: custRow.birthday_mmdd || '',
+          birthdayOptIn: Boolean(custRow.birthday_opt_in),
+        };
+      }
+    } catch {
+      // Ignore if v11 columns aren't migrated yet
+    }
+
+    return res.status(200).json({ orders: data || [], loyalty, customerProfile });
   }
 
   if (req.method === 'POST' || req.method === 'PATCH') {
@@ -148,6 +197,37 @@ export default async function handler(req, res) {
       body = typeof req.body === 'string' ? JSON.parse(req.body) : req.body || {};
     } catch {
       return res.status(400).json({ error: 'Invalid request body' });
+    }
+
+    // Optional Birthday Reminder opt-in on the signed-in customer's profile
+    if (req.method === 'PATCH' && body.action === 'save_birthday') {
+      const mmdd = String(body.birthdayMmdd || '').trim();
+      const optIn = Boolean(body.birthdayOptIn);
+      if (optIn && !/^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(mmdd)) {
+        return res.status(400).json({ error: 'Please choose a valid month and day for your birthday reminder.' });
+      }
+      const { error: bdErr } = await sb
+        .from('customers')
+        .upsert(
+          {
+            sub: user.sub,
+            email: user.email,
+            name: user.name || 'Customer',
+            birthday_mmdd: optIn ? mmdd : '',
+            birthday_opt_in: optIn,
+            last_seen_at: new Date().toISOString(),
+          },
+          { onConflict: 'sub' }
+        );
+      if (bdErr) {
+        return res.status(500).json({
+          error: 'Could not save birthday reminder. Ensure supabase_upgrade_v11.sql has been run.',
+        });
+      }
+      return res.status(200).json({
+        ok: true,
+        customerProfile: { birthdayMmdd: optIn ? mmdd : '', birthdayOptIn: optIn },
+      });
     }
 
     // Step 2 of UPI checkout: Customer attaches bank UTR onto an existing server-created order
@@ -303,7 +383,12 @@ export default async function handler(req, res) {
     }
 
     const orderMode = String(body.orderMode || '').trim();
-    if (!['Dine-In', 'Counter Pickup', '5km Delivery', 'Custom Cake'].includes(orderMode)) {
+    if (orderMode === '5km Delivery') {
+      return res.status(400).json({
+        error: 'Home delivery has been disabled. Ordering is available for Dine-In & At-Counter guests only.',
+      });
+    }
+    if (!['Dine-In', 'Counter Pickup', 'Custom Cake'].includes(orderMode)) {
       return res.status(400).json({ error: 'Invalid order mode.' });
     }
 
@@ -318,17 +403,23 @@ export default async function handler(req, res) {
     }
 
     const tableNumber = String(body.tableNumber || '').trim().slice(0, 20);
-    const deliveryAddress = String(body.deliveryAddress || '').trim().slice(0, 180);
+    const rawGuests = Number(body.guestCount ?? 1);
+    const guestCount =
+      Number.isFinite(rawGuests) && rawGuests >= 1 ? Math.min(25, Math.round(rawGuests)) : 1;
+    const rawPref = String(body.diningPreference || '').trim();
+    const diningPreference =
+      rawPref === 'Takeaway Parcel' || rawPref === 'Take Away'
+        ? 'Takeaway Parcel'
+        : orderMode === 'Counter Pickup' && rawPref !== 'Eat at Table'
+          ? 'Takeaway Parcel'
+          : 'Eat at Table';
     const notes = String(body.notes || '').trim().slice(0, 200);
     const viaTableQr = Boolean(body.viaTableQr && tableNumber);
     const tableSig = String(body.tableSig || '').trim().slice(0, 64);
     const tableVerified = viaTableQr && verifyTableToken(tableNumber, tableSig);
 
     if (orderMode === 'Dine-In' && !tableNumber) {
-      return res.status(400).json({ error: 'Table number is required for Dine-In orders.' });
-    }
-    if (orderMode === '5km Delivery' && deliveryAddress.length < 8) {
-      return res.status(400).json({ error: 'Please enter a complete Mahbubnagar delivery address.' });
+      return res.status(400).json({ error: 'Please choose which Table Number your order should be served to.' });
     }
 
     const { settings, error: settingsErr } = await getStoreSettingsStrict(sb);
@@ -348,12 +439,7 @@ export default async function handler(req, res) {
     }
     if (!storeStatus.isOpen && orderMode !== 'Custom Cake') {
       return res.status(400).json({
-        error: 'Store counter is currently closed (10:00 AM – 12:00 AM). You can schedule a Custom Cake pre-order.',
-      });
-    }
-    if (orderMode === '5km Delivery' && !storeStatus.isDeliveryOpen) {
-      return res.status(400).json({
-        error: 'Web delivery runs 10:00 AM – 9:00 PM. Counter Pickup & Dine-In remain open until 12:00 AM.',
+        error: 'Store counter is currently closed (10:00 AM – 12:00 AM). You can schedule a Custom Cake at the counter.',
       });
     }
 
@@ -375,17 +461,15 @@ export default async function handler(req, res) {
       settings,
     });
 
-    if (orderMode === '5km Delivery' && !zoneInfo.deliveryAllowed) {
-      return res.status(400).json({
-        error:
-          zoneInfo.distanceKm === null
-            ? 'Please share your GPS location to verify delivery within 15 km, or choose Counter Pickup.'
-            : `You are ${zoneInfo.distanceKm} km away (delivery max ${settings.prepay_radius_km} km). Choose Counter Pickup or Custom Cake Pre-Order.`,
+    if (!zoneInfo.inShopAllowed) {
+      return res.status(403).json({
+        error: zoneInfo.label,
+        requiresCounterPresence: true,
       });
     }
 
-    // Rule 2: Dine-in and Counter Pickup are paid at the counter; Delivery and Custom Cake require advance UPI.
-    const isAdvanceOrder = orderMode === '5km Delivery' || orderMode === 'Custom Cake';
+    // Rule 2: Dine-in and Counter Pickup are paid at the counter; Custom Cake requires advance UPI.
+    const isAdvanceOrder = orderMode === 'Custom Cake';
     const requestedMethod = String(body.paymentMethod || '').trim();
     if (!['COD', 'UPI_UTR'].includes(requestedMethod)) {
       return res.status(400).json({ error: 'Invalid payment method.' });
@@ -503,7 +587,7 @@ export default async function handler(req, res) {
         p_customer_picture: user.picture || '',
         p_order_mode: orderMode,
         p_table_number: tableNumber,
-        p_delivery_address: deliveryAddress,
+        p_delivery_address: '',
         p_notes: notes,
         p_items: verifiedItems,
         p_subtotal: subtotal,
@@ -523,6 +607,8 @@ export default async function handler(req, res) {
         p_is_eggless_order: isEgglessOrder,
         p_max_per_window: 5,
         p_window_minutes: 30,
+        p_guest_count: guestCount,
+        p_dining_preference: diningPreference,
       });
 
       if (!rpcErr && rpcData) {
@@ -531,7 +617,7 @@ export default async function handler(req, res) {
       }
       if (rpcErr?.code !== '23505') {
         return res.status(500).json({
-          error: 'Could not save order on server. Ensure supabase_upgrade_v4.sql has been run.',
+          error: 'Could not save order on server. Ensure supabase_upgrade_v11.sql has been run.',
         });
       }
     }

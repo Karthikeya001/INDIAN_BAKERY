@@ -1704,8 +1704,8 @@ export default async function handler(req, res) {
       let nextPrepay = null;
       if (body.codRadiusKm !== undefined) {
         const r = Number(body.codRadiusKm);
-        if (!Number.isFinite(r) || r < 0.5 || r > 25) {
-          return res.status(400).json({ error: 'COD radius must be between 0.5 and 25 km.' });
+        if (!Number.isFinite(r) || r < 0.2 || r > 5) {
+          return res.status(400).json({ error: 'In-shop counter GPS radius must be between 0.2 and 5 km.' });
         }
         nextCod = r;
         patch.cod_radius_km = r;
@@ -1717,6 +1717,29 @@ export default async function handler(req, res) {
         }
         nextPrepay = r;
         patch.prepay_radius_km = r;
+      }
+      if (typeof body.loyaltyEnabled === 'boolean') {
+        patch.loyalty_enabled = body.loyaltyEnabled;
+      }
+      if (body.loyaltyTargetVisits !== undefined) {
+        const tv = Number(body.loyaltyTargetVisits);
+        if (!Number.isInteger(tv) || tv < 2 || tv > 20) {
+          return res.status(400).json({ error: 'Loyalty visits required must be between 2 and 20.' });
+        }
+        patch.loyalty_target_visits = tv;
+      }
+      if (body.loyaltyRewardText !== undefined) {
+        patch.loyalty_reward_text = String(body.loyaltyRewardText || '').trim().slice(0, 120);
+      }
+      if (body.googleReviewUrl !== undefined) {
+        const cleanRev = String(body.googleReviewUrl || '').trim().slice(0, 320);
+        if (cleanRev && !/^https:\/\/[a-z0-9.-]+/i.test(cleanRev)) {
+          return res.status(400).json({ error: 'Google Review link must start with https://' });
+        }
+        patch.google_review_url = cleanRev;
+      }
+      if (body.googleReviewHeadline !== undefined) {
+        patch.google_review_headline = String(body.googleReviewHeadline || '').trim().slice(0, 140);
       }
       const effectiveCod = nextCod ?? Number(currentSettings.cod_radius_km ?? 5);
       const effectivePrepay = nextPrepay ?? Number(currentSettings.prepay_radius_km ?? 15);

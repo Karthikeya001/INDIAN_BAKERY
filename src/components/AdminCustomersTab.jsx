@@ -1,5 +1,18 @@
 import React, { useMemo, useState } from 'react';
-import { Ban, ChevronDown, ChevronUp, Repeat, Search, Users } from 'lucide-react';
+import { Ban, Cake, ChevronDown, ChevronUp, MessageCircle, Repeat, Search, Users } from 'lucide-react';
+
+function daysUntilBirthdayMmdd(mmdd) {
+  const m = /^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.exec(String(mmdd || '').trim());
+  if (!m) return null;
+  const now = new Date();
+  const year = now.getFullYear();
+  const todayMid = new Date(year, now.getMonth(), now.getDate()).getTime();
+  let next = new Date(year, Number(m[1]) - 1, Number(m[2])).getTime();
+  if (next < todayMid) {
+    next = new Date(year + 1, Number(m[1]) - 1, Number(m[2])).getTime();
+  }
+  return Math.round((next - todayMid) / 86400000);
+}
 
 export default function AdminCustomersTab({
   customers = [],
@@ -31,8 +44,63 @@ export default function AdminCustomersTab({
     );
   }, [customers, query]);
 
+  const upcomingBirthdays = useMemo(
+    () =>
+      customers
+        .filter((c) => c.birthday_opt_in && c.birthday_mmdd && !c.is_blocked)
+        .map((c) => ({ ...c, daysAway: daysUntilBirthdayMmdd(c.birthday_mmdd) }))
+        .filter((c) => c.daysAway !== null && c.daysAway <= 14)
+        .sort((a, b) => a.daysAway - b.daysAway),
+    [customers]
+  );
+
   return (
     <div className="space-y-4">
+      {upcomingBirthdays.length > 0 && (
+        <section className="rounded-[24px] border border-[#F2B400]/50 bg-[#17120F] p-4 text-white shadow-lg">
+          <div className="flex items-center gap-2">
+            <Cake className="h-4 w-4 text-[#F2B400]" />
+            <h3 className="font-display text-base uppercase text-[#F2B400]">
+              Upcoming Customer Birthdays (Next 14 Days)
+            </h3>
+          </div>
+          <div className="mt-3 grid gap-2 sm:grid-cols-2">
+            {upcomingBirthdays.map((b) => {
+              const digits = String(b.phone || '').replace(/\D/g, '');
+              const waPhone = digits.length === 10 ? `91${digits}` : digits;
+              const msg = `Happy Early Birthday ${b.name}! Warm wishes from INDIAN BAKERY, Padmavathi Colony. Visit us anytime for fresh celebration cakes or custom cake orders!`;
+              return (
+                <div
+                  key={b.sub}
+                  className="flex items-center justify-between gap-2 rounded-[16px] bg-white/10 px-3.5 py-2.5 text-xs"
+                >
+                  <div className="min-w-0">
+                    <p className="truncate font-extrabold text-white">
+                      {b.name} ·{' '}
+                      <span className="text-[#F2B400]">
+                        {b.daysAway === 0 ? 'TODAY!' : `In ${b.daysAway}d (${b.birthday_mmdd})`}
+                      </span>
+                    </p>
+                    <p className="text-[11px] text-white/75">{b.phone || 'No phone saved'}</p>
+                  </div>
+                  {waPhone.length >= 12 && (
+                    <a
+                      href={`https://wa.me/${waPhone}?text=${encodeURIComponent(msg)}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded-full bg-emerald-600 px-3 text-[11px] font-extrabold text-white"
+                    >
+                      <MessageCircle className="h-3.5 w-3.5" />
+                      <span>Send Wish</span>
+                    </a>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
       <div className="relative max-w-md">
         <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#665B54]" />
         <input

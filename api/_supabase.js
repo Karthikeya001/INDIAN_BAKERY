@@ -230,24 +230,29 @@ export const DEFAULT_SETTINGS = {
   shop_name: 'INDIAN BAKERY',
   shop_tagline: 'Fresh bakes by day. Midnight bites till 12.',
   hero_headline:
-    'Freshly baked celebration cakes, ₹20 pastries, and hot café bites made daily in Padmavathi Colony. Pick up at the counter or order straight to your door until midnight.',
+    'Freshly baked celebration cakes, ₹20 pastries, and hot café bites made daily in Padmavathi Colony. Browse the full menu anytime and order right from your table or counter.',
   shop_address:
     'Q23C+9VV, Hyderabad Rd, beside Himalayan Restaurant, Padmavathi Colony, Mahbubnagar, Telangana 509001',
   short_address: 'Padmavathi Colony, Hyderabad Rd, Mahbubnagar',
   hours_counter: '10:00 AM – 12:00 AM (Mon – Sun)',
-  hours_delivery: '10:00 AM – 9:00 PM (15 km UPI delivery)',
+  hours_delivery: 'Dine-In & Counter Service Only (10:00 AM – 12:00 AM)',
   whatsapp_number: '919666669169',
   phone_display: '096666 69169',
   shop_lat: 16.753488,
   shop_lng: 78.022172,
-  cod_radius_km: 5,
+  cod_radius_km: 0.5,
   prepay_radius_km: 15,
   upi_id: '',
   upi_name: 'INDIAN BAKERY',
   fssai_number: '',
   manual_open_override: 'auto',
-  delivery_enabled: true,
+  delivery_enabled: false,
   custom_cake_advance_pct: 50,
+  loyalty_enabled: false,
+  loyalty_target_visits: 5,
+  loyalty_reward_text: 'Free Pastry of your choice at the Counter',
+  google_review_url: '',
+  google_review_headline: 'Loved our bakes at Indian Bakery? Scan to share an honest Google Review!',
   last_counter_heartbeat_at: null,
   last_backup_exported_at: null,
 };
@@ -301,9 +306,10 @@ export function haversineKm(lat1, lng1, lat2, lng2) {
 }
 
 /**
- * Payment & Location Policy:
- * - Dine-In & Counter Pickup: paid at the counter (GPS & table QR recorded as claims only).
- * - 5km Delivery & Custom Cake: advance UPI payment required before cooking/dispatch.
+ * In-Shop Policy (Dine-In & At-Counter Only):
+ * - Delivery has been removed. Everyone can view the menu, but only customers physically
+ *   at the shop (verified Table/Counter QR OR GPS within inShopRadiusKm) can place an order.
+ * - Dine-In & Counter Pickup: paid at the counter. Custom Cake: advance UPI payment required.
  */
 export function evaluateZoneRules({
   orderMode,
@@ -313,12 +319,9 @@ export function evaluateZoneRules({
   gpsLng,
   settings,
 }) {
-  const codRadius = Number(settings?.cod_radius_km ?? 5);
-  const prepayRadius = Number(settings?.prepay_radius_km ?? 15);
+  const inShopRadius = Math.max(0.2, Number(settings?.cod_radius_km ?? 0.5));
   const isDelivery = orderMode === '5km Delivery';
   const isCustomCake = orderMode === 'Custom Cake';
-  const isCounterMode = orderMode === 'Dine-In' || orderMode === 'Counter Pickup';
-  const deliveryEnabled = Boolean(settings?.delivery_enabled ?? true);
 
   const hasValidGps =
     typeof gpsLat === 'number' &&
@@ -334,72 +337,76 @@ export function evaluateZoneRules({
     ? haversineKm(Number(settings.shop_lat), Number(settings.shop_lng), gpsLat, gpsLng)
     : null;
 
-  if (orderMode === 'Dine-In' && viaTableQr && tableVerified) {
+  if (isDelivery) {
+    return {
+      zone: 'out_of_area',
+      distanceKm,
+      codAllowed: false,
+      deliveryAllowed: false,
+      inShopAllowed: false,
+      prepayRequired: true,
+      claimedTableQr: false,
+      tableSignatureValid: false,
+      label: 'Delivery unavailable — ordering is strictly for Dine-In & At-Counter guests.',
+    };
+  }
+
+  if (viaTableQr && tableVerified) {
     return {
       zone: 'table_qr',
       distanceKm: distanceKm ?? 0,
-      codAllowed: true,
+      codAllowed: !isCustomCake,
       deliveryAllowed: false,
-      prepayRequired: false,
+      inShopAllowed: true,
+      prepayRequired: isCustomCake,
       claimedTableQr: true,
       tableSignatureValid: true,
-      label: 'Table QR Claimed (signed link) · Pay at Counter after staff confirm',
+      label: isCustomCake
+        ? 'Verified Shop QR · Custom Cake advance via UPI required'
+        : 'Verified Table / Counter QR · Pay at Counter after staff confirm',
     };
   }
 
-  if (isCounterMode) {
+  if (distanceKm !== null && distanceKm <= inShopRadius) {
     return {
-      zone: distanceKm !== null && distanceKm <= codRadius ? 'local_cod' : 'counter_pickup',
+      zone: 'local_cod',
       distanceKm,
-      codAllowed: true,
+      codAllowed: !isCustomCake,
       deliveryAllowed: false,
-      prepayRequired: false,
+      inShopAllowed: true,
+      prepayRequired: isCustomCake,
       claimedTableQr: false,
       tableSignatureValid: false,
-      label: viaTableQr
-        ? 'Unverified Table Claim · Pay at Counter after staff confirm'
-        : distanceKm !== null
-          ? `GPS Claim (${distanceKm} km) · Pay at Counter after staff confirm`
-          : 'Counter Order · Pay at Counter after staff confirm',
-    };
-  }
-
-  if (distanceKm === null) {
-    return {
-      zone: 'gps_denied',
-      distanceKm: null,
-      codAllowed: false,
-      deliveryAllowed: false,
-      prepayRequired: true,
-      claimedTableQr: false,
       label: isCustomCake
-        ? 'Custom Cake Pre-Order · Advance UPI required'
-        : 'Location not shared · Share GPS for delivery, or switch to Counter Pickup',
+        ? `At Shop (${distanceKm} km) · Custom Cake advance via UPI required`
+        : `At Shop (${distanceKm} km) · Pay at Counter after staff confirm`,
     };
   }
 
-  if (distanceKm <= prepayRadius) {
+  if (distanceKm !== null) {
     return {
-      zone: 'prepay_15km',
+      zone: 'out_of_area',
       distanceKm,
       codAllowed: false,
-      deliveryAllowed: deliveryEnabled && !isCustomCake,
-      prepayRequired: true,
+      deliveryAllowed: false,
+      inShopAllowed: false,
+      prepayRequired: isCustomCake,
       claimedTableQr: false,
-      label: isCustomCake
-        ? `GPS Claim (${distanceKm} km) · Custom Cake advance via UPI required`
-        : `GPS Claim (${distanceKm} km · max ${prepayRadius} km) · Advance UPI required`,
+      tableSignatureValid: false,
+      label: `You are ${distanceKm} km away (shop radius ${inShopRadius} km). Ordering works only at Dine-In or the Counter.`,
     };
   }
 
   return {
-    zone: 'out_of_area',
-    distanceKm,
+    zone: 'gps_denied',
+    distanceKm: null,
     codAllowed: false,
     deliveryAllowed: false,
-    prepayRequired: true,
+    inShopAllowed: false,
+    prepayRequired: isCustomCake,
     claimedTableQr: false,
-    label: `GPS Claim (${distanceKm} km > ${prepayRadius} km) · Delivery unavailable; use Counter Pickup`,
+    tableSignatureValid: false,
+    label: 'Please scan a Table/Counter QR inside the bakery or share GPS at the counter to order.',
   };
 }
 
@@ -430,7 +437,6 @@ export function getIstStoreStatus(settings, now = new Date()) {
     const totalMins = hour * 60 + minute;
 
     const scheduledOpen = totalMins >= 600 && totalMins <= 1439; // 10:00 AM - 12:00 AM
-    const scheduledDelivery = totalMins >= 600 && totalMins <= 1260; // 10:00 AM - 9:00 PM
 
     const wantOpen = manual === 'open' ? true : manual === 'closed' ? false : scheduledOpen;
     const hbMs = settings?.last_counter_heartbeat_at
@@ -440,8 +446,7 @@ export function getIstStoreStatus(settings, now = new Date()) {
     const counterOffline = wantOpen && !counterFresh;
 
     const isOpen = wantOpen && !counterOffline;
-    const isDeliveryOpen =
-      isOpen && Boolean(settings?.delivery_enabled ?? true) && (manual === 'open' || scheduledDelivery);
+    const isDeliveryOpen = false;
 
     let shortStatus = isOpen ? 'Open till 12 AM' : 'Opens 10 AM';
     let statusText = isOpen ? 'Open Now · Till 12:00 AM' : 'Closed Now · Opens 10:00 AM';

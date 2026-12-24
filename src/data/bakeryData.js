@@ -4,12 +4,12 @@ export const STORE_INFO = {
   established: '14+ Years in Mahbubnagar',
   tagline: 'Fresh bakes by day. Midnight bites till 12.',
   heroHeadline:
-    'Freshly baked celebration cakes, ₹20 pastries, and hot café bites made daily in Padmavathi Colony. Pick up at the counter or order straight to your door until midnight.',
+    'Freshly baked celebration cakes, ₹20 pastries, and hot café bites made daily in Padmavathi Colony. Browse the full menu anytime and order right from your table or counter till midnight.',
   address:
     'Q23C+9VV, Hyderabad Rd, beside Himalayan Restaurant, Padmavathi Colony, Mahbubnagar, Telangana 509001',
   shortAddress: 'Padmavathi Colony, Hyderabad Rd, Mahbubnagar',
   hoursCounter: '10:00 AM – 12:00 AM (Mon – Sun)',
-  hoursDelivery: '10:00 AM – 9:00 PM (15 km UPI delivery)',
+  hoursDelivery: 'Dine-In & At-Counter Service Only (No Delivery)',
   phoneDisplay: '096666 69169',
   phoneRaw: '919666669169',
   whatsappNumber: '919666669169',
@@ -18,7 +18,7 @@ export const STORE_INFO = {
     'https://www.google.com/maps/search/?api=1&query=16.753488,78.022172',
   shopLat: 16.753488,
   shopLng: 78.022172,
-  codRadiusKm: 5,
+  codRadiusKm: 0.5,
   prepayRadiusKm: 15,
   fssaiNumber: 'FSSAI Reg. (Configure in Owner Console)',
   sheetCsvUrl: '',

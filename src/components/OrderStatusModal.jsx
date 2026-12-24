@@ -1,12 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
+  Award,
+  Cake,
   CheckCircle2,
   Clock,
+  ExternalLink,
   MapPin,
   MessageCircle,
   PackageCheck,
   RefreshCw,
+  Repeat,
   Send,
   Star,
   X,
@@ -35,10 +39,16 @@ const PAY_BADGES = {
   refunded: { label: 'Refund Sent', cls: 'bg-emerald-600 text-white' },
 };
 
-export default function OrderStatusModal({ user, storeSettings, onRequireSignIn, onClose }) {
+export default function OrderStatusModal({ user, storeSettings, onRequireSignIn, onReorder, onClose }) {
   const prefersReduced = useReducedMotion();
   const meta = resolveStoreMeta(storeSettings);
   const [orders, setOrders] = useState([]);
+  const [loyalty, setLoyalty] = useState(null);
+  const [birthdayMonth, setBirthdayMonth] = useState('01');
+  const [birthdayDay, setBirthdayDay] = useState('01');
+  const [birthdayOptIn, setBirthdayOptIn] = useState(false);
+  const [birthdaySaving, setBirthdaySaving] = useState(false);
+  const [birthdaySavedMsg, setBirthdaySavedMsg] = useState('');
   const [loading, setLoading] = useState(false);
   const [utrDrafts, setUtrDrafts] = useState({});
   const [utrBusyId, setUtrBusyId] = useState('');
@@ -87,11 +97,49 @@ export default function OrderStatusModal({ user, storeSettings, onRequireSignIn,
       const data = await res.json().catch(() => ({}));
       if (res.ok && Array.isArray(data.orders)) {
         setOrders(data.orders);
+        if (data.loyalty) setLoyalty(data.loyalty);
+        if (data.customerProfile) {
+          setBirthdayOptIn(Boolean(data.customerProfile.birthdayOptIn));
+          const parts = String(data.customerProfile.birthdayMmdd || '').split('-');
+          if (parts.length === 2) {
+            setBirthdayMonth(parts[0]);
+            setBirthdayDay(parts[1]);
+          }
+        }
       }
     } catch {
       // ignore offline
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleSaveBirthday = async (nextOptIn = true) => {
+    if (!user || birthdaySaving) return;
+    setBirthdaySaving(true);
+    setBirthdaySavedMsg('');
+    try {
+      const mmdd = `${birthdayMonth}-${birthdayDay}`;
+      const res = await fetch('/api/orders', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          action: 'save_birthday',
+          birthdayMmdd: mmdd,
+          birthdayOptIn: nextOptIn,
+        }),
+      });
+      if (res.ok) {
+        setBirthdayOptIn(nextOptIn);
+        setBirthdaySavedMsg(
+          nextOptIn ? 'Birthday reminder saved for bakery offers!' : 'Birthday reminder turned off.'
+        );
+      }
+    } catch {
+      // ignore network error
+    } finally {
+      setBirthdaySaving(false);
     }
   };
 
@@ -183,6 +231,56 @@ export default function OrderStatusModal({ user, storeSettings, onRequireSignIn,
           </div>
         </div>
 
+        {/* Live Owner-Controlled Customer Loyalty Stamp Card */}
+        {user && loyalty?.enabled && (
+          <div className="mt-4 rounded-[22px] bg-[#17120F] p-4 text-white shadow-lg ring-1 ring-[#F2B400]/40">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Award className="h-5 w-5 text-[#F2B400]" />
+                <div>
+                  <p className="text-[10px] font-extrabold tracking-wider text-[#F2B400] uppercase">
+                    Indian Bakery Loyalty Card
+                  </p>
+                  <p className="text-xs font-bold text-white/85">{loyalty.rewardText}</p>
+                </div>
+              </div>
+              <span
+                className={`rounded-full px-3 py-1 text-[11px] font-extrabold uppercase ${
+                  loyalty.rewardReady
+                    ? 'bg-emerald-500 text-white'
+                    : 'bg-white/15 text-[#F2B400]'
+                }`}
+              >
+                {loyalty.rewardReady
+                  ? 'Reward Ready — Show Counter!'
+                  : `${loyalty.progressInCycle} / ${loyalty.targetVisits} Visits`}
+              </span>
+            </div>
+
+            <div className="mt-3 flex flex-wrap gap-2">
+              {Array.from({ length: Math.min(10, loyalty.targetVisits) }).map((_, idx) => {
+                const stamped = idx < loyalty.progressInCycle;
+                return (
+                  <span
+                    key={idx}
+                    className={`flex h-9 w-9 items-center justify-center rounded-full text-xs font-extrabold transition ${
+                      stamped
+                        ? 'bg-[#F2B400] text-[#17120F] shadow'
+                        : 'border border-dashed border-white/25 bg-white/5 text-white/40'
+                    }`}
+                  >
+                    {stamped ? '✓' : idx + 1}
+                  </span>
+                );
+              })}
+            </div>
+            <p className="mt-2 text-[11px] text-white/70">
+              Total verified paid visits: {loyalty.completedVisits}. Every completed counter order
+              adds 1 stamp automatically.
+            </p>
+          </div>
+        )}
+
         {/* Real Orders List */}
         {!user ? (
           <div className="mt-5 rounded-[22px] bg-[var(--card)] p-5 text-center soft-card-shadow">
@@ -222,6 +320,8 @@ export default function OrderStatusModal({ user, storeSettings, onRequireSignIn,
                       <span className="ml-2 text-xs font-semibold text-[var(--ink-muted)]">
                         {ord.order_mode}
                         {ord.table_number ? ` · ${ord.table_number}` : ''}
+                        {ord.guest_count > 1 ? ` · ${ord.guest_count} People` : ''}
+                        {ord.dining_preference ? ` · ${ord.dining_preference}` : ''}
                       </span>
                     </div>
                     <span className={`rounded-full px-3 py-1 text-[11px] font-bold ${st.cls}`}>
@@ -252,7 +352,19 @@ export default function OrderStatusModal({ user, storeSettings, onRequireSignIn,
                         </span>
                       )}
                     </div>
-                    <span className="font-display text-lg">Total ₹{ord.subtotal}</span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {onReorder && Array.isArray(ord.items) && ord.items.length > 0 && ord.order_mode !== 'Custom Cake' && (
+                        <button
+                          type="button"
+                          onClick={() => onReorder(ord.items)}
+                          className="inline-flex min-h-[32px] items-center gap-1 rounded-full bg-[#0E0C0E] px-3 text-[11px] font-extrabold text-[#F2B400]"
+                        >
+                          <Repeat className="h-3 w-3" />
+                          <span>Order Again</span>
+                        </button>
+                      )}
+                      <span className="font-display text-lg">Total ₹{ord.subtotal}</span>
+                    </div>
                   </div>
 
                   {ord.reject_reason && (
@@ -292,23 +404,99 @@ export default function OrderStatusModal({ user, storeSettings, onRequireSignIn,
           </div>
         )}
 
-        {/* Pickup Location + Maps */}
+        {/* Optional Birthday Cake Reminder Opt-In + Google Review Link */}
+        {user && (
+          <div className="mt-4 rounded-[22px] bg-[var(--card)] p-4 soft-card-shadow">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Cake className="h-4 w-4 shrink-0 text-[var(--accent)]" />
+                <div>
+                  <h3 className="text-sm font-extrabold">Save Birthday for Cake Reminders</h3>
+                  <p className="text-[11px] text-[var(--ink-muted)]">
+                    Optional: get a friendly WhatsApp reminder &amp; fresh cake menu before your day.
+                  </p>
+                </div>
+              </div>
+            </div>
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <select
+                aria-label="Birth month"
+                value={birthdayMonth}
+                onChange={(e) => setBirthdayMonth(e.target.value)}
+                className="min-h-[38px] rounded-[12px] bg-[var(--surface)] px-3 text-xs font-bold"
+              >
+                {[
+                  ['01', 'Jan'], ['02', 'Feb'], ['03', 'Mar'], ['04', 'Apr'],
+                  ['05', 'May'], ['06', 'Jun'], ['07', 'Jul'], ['08', 'Aug'],
+                  ['09', 'Sep'], ['10', 'Oct'], ['11', 'Nov'], ['12', 'Dec'],
+                ].map(([mVal, mLbl]) => (
+                  <option key={mVal} value={mVal}>{mLbl}</option>
+                ))}
+              </select>
+              <select
+                aria-label="Birth day"
+                value={birthdayDay}
+                onChange={(e) => setBirthdayDay(e.target.value)}
+                className="min-h-[38px] rounded-[12px] bg-[var(--surface)] px-3 text-xs font-bold"
+              >
+                {Array.from({ length: 31 }).map((_, idx) => {
+                  const dStr = String(idx + 1).padStart(2, '0');
+                  return <option key={dStr} value={dStr}>{dStr}</option>;
+                })}
+              </select>
+              <button
+                type="button"
+                disabled={birthdaySaving}
+                onClick={() => handleSaveBirthday(true)}
+                className="min-h-[38px] rounded-full bg-[#0E0C0E] px-4 text-xs font-extrabold text-[#F2B400] disabled:opacity-50"
+              >
+                {birthdaySaving ? 'Saving...' : birthdayOptIn ? 'Update Birthday' : 'Save Birthday'}
+              </button>
+              {birthdayOptIn && (
+                <button
+                  type="button"
+                  disabled={birthdaySaving}
+                  onClick={() => handleSaveBirthday(false)}
+                  className="min-h-[38px] rounded-full bg-[var(--surface)] px-3 text-[11px] font-bold text-[var(--ink-muted)]"
+                >
+                  Turn Off
+                </button>
+              )}
+            </div>
+            {birthdaySavedMsg && (
+              <p className="mt-1.5 text-[11px] font-bold text-emerald-700">{birthdaySavedMsg}</p>
+            )}
+          </div>
+        )}
+
+        {/* Pickup Location + Maps + Honest Google Review Link */}
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-[20px] bg-[var(--card)] p-4 soft-card-shadow">
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--accent)] uppercase">
               <MapPin className="h-3.5 w-3.5" />
-              <span>Indian Bakery Counter</span>
+              <span>Indian Bakery Counter · Padmavathi Colony</span>
             </div>
             <p className="mt-1 text-xs text-[var(--ink)]">{meta.shopAddress}</p>
           </div>
-          <a
-            href={meta.mapsUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="min-h-[38px] shrink-0 rounded-full bg-[#0E0C0E] px-4 py-2 text-xs font-bold text-white"
-          >
-            Open Maps
-          </a>
+          <div className="flex flex-wrap gap-2">
+            <a
+              href={meta.googleReviewUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-[#F2B400] px-4 py-2 text-xs font-extrabold text-[#17120F]"
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+              <span>Google Review</span>
+            </a>
+            <a
+              href={meta.mapsUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="min-h-[38px] shrink-0 rounded-full bg-[#0E0C0E] px-4 py-2 text-xs font-bold text-white"
+            >
+              Open Maps
+            </a>
+          </div>
         </div>
 
         {/* Google-Compliant Private Feedback Box ("Tell the owner privately") */}

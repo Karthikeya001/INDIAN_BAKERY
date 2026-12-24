@@ -37,7 +37,8 @@ export function buildWhatsAppOrderMessage({
   customerPhone = '',
   orderNote = '',
   tableNumber = '',
-  deliveryAddress = '',
+  guestCount = 1,
+  diningPreference = '',
   locationClaim = '',
 }) {
   const mode = order?.order_mode || 'Counter Pickup';
@@ -48,16 +49,15 @@ export function buildWhatsAppOrderMessage({
     linesSource.some((c) => /eggless/i.test(c.selectedVariant || '') || /eggless/i.test(c.personalNote || '')) ||
     /eggless/i.test(orderNote);
 
-  const addr = order?.delivery_address || deliveryAddress;
   const tbl = order?.table_number || tableNumber;
+  const guests = Number(order?.guest_count || guestCount || 1);
+  const pref = order?.dining_preference || diningPreference || 'Eat at Table';
   const locationLine =
     mode === 'Dine-In'
-      ? `Table / Counter #: ${tbl || 'Counter'}`
-      : mode === '5km Delivery'
-        ? `Delivery Address: ${addr || 'Mahbubnagar'}`
-        : mode === 'Custom Cake'
-          ? `Pickup Slot: ${order?.pickup_date || ''} · ${order?.pickup_slot || ''}`
-          : 'Pickup: INDIAN BAKERY Counter (Padmavathi Colony)';
+      ? `Table: ${tbl || 'Counter'} · People: ${guests} · Service: ${pref}`
+      : mode === 'Custom Cake'
+        ? `Counter Pickup Slot: ${order?.pickup_date || ''} · ${order?.pickup_slot || ''}`
+        : `At Counter: ${pref}${tbl ? ` · Token/Table: ${tbl}` : ''}`;
 
   const lines = linesSource.map(
     (c) =>

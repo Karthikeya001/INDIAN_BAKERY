@@ -326,6 +326,8 @@ test('PWA 4: Push subscription checks role and new order triggers push notificat
           orderMode: 'Counter Pickup',
           customerName: 'Aarav',
           customerPhone: '9876543210',
+          gpsLat: 16.7535,
+          gpsLng: 78.0222,
           paymentMethod: 'COD',
           items: [{ id: 'chicken-tikka-roll', qty: 2, selectedSize: 'Classic Roll', selectedVariant: 'Chicken' }],
         },

@@ -490,6 +490,8 @@ test('Attack 2 & 3: Changed Price + Odd Size/Variant rejected/overridden by serv
           orderMode: 'Counter Pickup',
           customerName: 'Dishonest Cust',
           customerPhone: '9876543210',
+          gpsLat: 16.754,
+          gpsLng: 78.023,
           paymentMethod: 'COD',
           subtotal: 1,
           advanceDue: 1,
@@ -520,6 +522,8 @@ test('Attack 2 & 3: Changed Price + Odd Size/Variant rejected/overridden by serv
           orderMode: 'Counter Pickup',
           customerName: 'Dishonest Cust',
           customerPhone: '9876543210',
+          gpsLat: 16.754,
+          gpsLng: 78.023,
           paymentMethod: 'COD',
           items: [
             {
@@ -544,6 +548,8 @@ test('Attack 2 & 3: Changed Price + Odd Size/Variant rejected/overridden by serv
           orderMode: 'Counter Pickup',
           customerName: 'Dishonest Cust',
           customerPhone: '9876543210',
+          gpsLat: 16.754,
+          gpsLng: 78.023,
           paymentMethod: 'COD',
           items: [
             {
@@ -568,7 +574,7 @@ test('Attack 4: Fake GPS (0,0 / out-of-area Hyderabad / missing) and Forged Tabl
   try {
     const custCookie = makeCookie({ sub: 'cust-1', name: 'Dishonest', email: 'c@gmail.com' });
 
-    // Forged Table QR signature -> treated as unverified claim (location_zone must NOT be trusted as 'table_qr')
+    // Forged Table QR signature without shop GPS -> rejected 403
     const tableRes = makeMockRes();
     await ordersMod.default(
       {
@@ -587,10 +593,9 @@ test('Attack 4: Fake GPS (0,0 / out-of-area Hyderabad / missing) and Forged Tabl
       },
       tableRes
     );
-    assert.equal(tableRes.statusCode, 201);
-    assert.notEqual(tableRes.body.order.location_zone, 'table_qr');
+    assert.equal(tableRes.statusCode, 403);
 
-    // Fake GPS (0, 0) & Hyderabad (~95 km away) blocked for delivery
+    // Fake GPS (0, 0) & Hyderabad (~95 km away) blocked for Counter/Dine-In
     for (const [label, coords] of [
       ['null_island', { gpsLat: 0, gpsLng: 0 }],
       ['hyderabad_far', { gpsLat: 17.385, gpsLng: 78.4867 }],
@@ -602,18 +607,17 @@ test('Attack 4: Fake GPS (0,0 / out-of-area Hyderabad / missing) and Forged Tabl
           method: 'POST',
           headers: { cookie: custCookie, 'idempotency-key': `idem-gps-${label}` },
           body: {
-            orderMode: '5km Delivery',
-            deliveryAddress: 'Some fake distant address road',
+            orderMode: 'Counter Pickup',
             customerName: 'Dishonest Cust',
             customerPhone: '9876543210',
-            paymentMethod: 'UPI_UTR',
+            paymentMethod: 'COD',
             ...coords,
             items: [{ id: 'chicken-tikka-roll', qty: 1, selectedSize: 'Classic Roll', selectedVariant: 'Chicken' }],
           },
         },
         gpsRes
       );
-      assert.equal(gpsRes.statusCode, 400, `Fake GPS (${label}) must be rejected`);
+      assert.equal(gpsRes.statusCode, 403, `Fake GPS (${label}) must be rejected`);
     }
   } finally {
     mock.restore();
@@ -636,6 +640,8 @@ test('Attack 5: 30 orders at once capped atomically at 5 per 30 mins (25 rejecte
                 orderMode: 'Counter Pickup',
                 customerName: 'Spammer',
                 customerPhone: '9876543210',
+                gpsLat: 16.754,
+                gpsLng: 78.023,
                 paymentMethod: 'COD',
                 items: [{ id: 'chicken-tikka-roll', qty: 1, selectedSize: 'Classic Roll', selectedVariant: 'Chicken' }],
               },
@@ -662,7 +668,7 @@ test('Attack 6 & 7: Double Tap (Customer & Parallel Staff Verification) + Lost R
     const custCookie = makeCookie({ sub: 'cust-1', name: 'Customer', email: 'c@gmail.com' });
     const staffCookie = makeCookie({ sub: 's1', name: 'Staff', email: 'staff@indianbakery.in' });
 
-    // Customer double-tap & lost-reply retry with exact same Idempotency-Key
+    // Customer double-tap & lost-reply retry with exact same Idempotency-Key (Custom Cake advance UPI)
     const first = makeMockRes();
     const retryAfterLostReply = makeMockRes();
     await Promise.all([
@@ -671,14 +677,15 @@ test('Attack 6 & 7: Double Tap (Customer & Parallel Staff Verification) + Lost R
           method: 'POST',
           headers: { cookie: custCookie, 'idempotency-key': 'idem-lost-reply-42' },
           body: {
-            orderMode: '5km Delivery',
-            deliveryAddress: 'Padmavathi Colony, Mahbubnagar',
+            orderMode: 'Custom Cake',
+            pickupDate: '2026-12-26',
+            pickupSlot: 'Evening (5 PM – 8 PM)',
+            customCake: { occasion: 'Birthday', weightId: 'one', dietary: '100% Eggless', flavour: 'Truffle' },
             gpsLat: 16.754,
             gpsLng: 78.023,
             customerName: 'Customer',
             customerPhone: '9876543210',
             paymentMethod: 'UPI_UTR',
-            items: [{ id: 'chicken-tikka-roll', qty: 2, selectedSize: 'Classic Roll', selectedVariant: 'Chicken' }],
           },
         },
         first
@@ -688,14 +695,15 @@ test('Attack 6 & 7: Double Tap (Customer & Parallel Staff Verification) + Lost R
           method: 'POST',
           headers: { cookie: custCookie, 'idempotency-key': 'idem-lost-reply-42' },
           body: {
-            orderMode: '5km Delivery',
-            deliveryAddress: 'Padmavathi Colony, Mahbubnagar',
+            orderMode: 'Custom Cake',
+            pickupDate: '2026-12-26',
+            pickupSlot: 'Evening (5 PM – 8 PM)',
+            customCake: { occasion: 'Birthday', weightId: 'one', dietary: '100% Eggless', flavour: 'Truffle' },
             gpsLat: 16.754,
             gpsLng: 78.023,
             customerName: 'Customer',
             customerPhone: '9876543210',
             paymentMethod: 'UPI_UTR',
-            items: [{ id: 'chicken-tikka-roll', qty: 2, selectedSize: 'Classic Roll', selectedVariant: 'Chicken' }],
           },
         },
         retryAfterLostReply
@@ -706,7 +714,7 @@ test('Attack 6 & 7: Double Tap (Customer & Parallel Staff Verification) + Lost R
     const createdId = mock.db.orders[0].id;
     assert.equal(first.body.order.id, createdId);
     assert.equal(retryAfterLostReply.body.order.id, createdId);
-    assert.equal(retryAfterLostReply.body.paymentQr.amount, 80);
+    assert.equal(retryAfterLostReply.body.paymentQr.amount, 350);
 
     // Customer attaches UTR
     await ordersMod.default(
@@ -726,7 +734,7 @@ test('Attack 6 & 7: Double Tap (Customer & Parallel Staff Verification) + Lost R
         {
           method: 'POST',
           headers: { cookie: staffCookie },
-          body: { action: 'verify_upi_payment', orderId: createdId, enteredAmount: 80, enteredUtr: '554433221100' },
+          body: { action: 'verify_upi_payment', orderId: createdId, enteredAmount: 350, enteredUtr: '554433221100' },
         },
         tap1
       ),
@@ -734,7 +742,7 @@ test('Attack 6 & 7: Double Tap (Customer & Parallel Staff Verification) + Lost R
         {
           method: 'POST',
           headers: { cookie: staffCookie },
-          body: { action: 'verify_upi_payment', orderId: createdId, enteredAmount: 80, enteredUtr: '554433221100' },
+          body: { action: 'verify_upi_payment', orderId: createdId, enteredAmount: 350, enteredUtr: '554433221100' },
         },
         tap2
       ),
@@ -747,7 +755,7 @@ test('Attack 6 & 7: Double Tap (Customer & Parallel Staff Verification) + Lost R
   }
 });
 
-test('Attack 8: Sold out during payment prevents cooking sold-out items and protects refund_due', async () => {
+test('Attack 8: Sold out item prevents kitchen confirm (409) & sold-out UPI verification protects refund_due', async () => {
   const pushSent = [];
   pushMod.setPushSenderForTests(async (_sub, payload) => pushSent.push(JSON.parse(payload)));
 
@@ -761,20 +769,19 @@ test('Attack 8: Sold out during payment prevents cooking sold-out items and prot
     const custCookie = makeCookie({ sub: 'cust-1', name: 'Customer', email: 'c@gmail.com' });
     const staffCookie = makeCookie({ sub: 's1', name: 'Staff', email: 'staff@indianbakery.in' });
 
-    // 1. Customer creates UPI order while Chicken Tikka Roll is in stock
+    // 1. Customer creates Counter Pickup order while Chicken Tikka Roll is in stock
     const createRes = makeMockRes();
     await ordersMod.default(
       {
         method: 'POST',
         headers: { cookie: custCookie, 'idempotency-key': 'idem-soldout-during-pay' },
         body: {
-          orderMode: '5km Delivery',
-          deliveryAddress: 'Padmavathi Colony, Mahbubnagar',
+          orderMode: 'Counter Pickup',
           gpsLat: 16.754,
           gpsLng: 78.023,
           customerName: 'Customer',
           customerPhone: '9876543210',
-          paymentMethod: 'UPI_UTR',
+          paymentMethod: 'COD',
           items: [{ id: 'chicken-tikka-roll', qty: 2, selectedSize: 'Classic Roll', selectedVariant: 'Chicken' }],
         },
       },
@@ -783,7 +790,7 @@ test('Attack 8: Sold out during payment prevents cooking sold-out items and prot
     assert.equal(createRes.statusCode, 201);
     const orderId = createRes.body.order.id;
 
-    // 2. While customer is paying on GPay, staff marks Chicken Tikka Roll SOLD OUT
+    // 2. Staff marks Chicken Tikka Roll SOLD OUT
     const soldOutRes = makeMockRes();
     await adminMod.default(
       {
@@ -796,21 +803,7 @@ test('Attack 8: Sold out during payment prevents cooking sold-out items and prot
     assert.equal(soldOutRes.statusCode, 200);
     assert.equal(mock.db.menu_items[0].in_stock, false);
 
-    // 3. Customer returns and submits UTR
-    const utrRes = makeMockRes();
-    await ordersMod.default(
-      {
-        method: 'PATCH',
-        headers: { cookie: custCookie },
-        body: { action: 'submit_utr', orderId, upiUtr: '776655443322' },
-      },
-      utrRes
-    );
-    assert.equal(utrRes.statusCode, 200);
-    assert.equal(utrRes.body.soldOutConflict, true, 'UTR response must flag soldOutConflict');
-    assert.deepEqual(utrRes.body.soldOutItems, ['Chicken Tikka Roll']);
-
-    // 4a. Careless staff tries Confirm / Kitchen accept directly -> blocked 409 Conflict!
+    // 3a. Careless staff tries Confirm / Kitchen accept directly -> blocked 409 Conflict!
     const acceptSoldOutRes = makeMockRes();
     await adminMod.default(
       {
@@ -822,13 +815,27 @@ test('Attack 8: Sold out during payment prevents cooking sold-out items and prot
     );
     assert.equal(acceptSoldOutRes.statusCode, 409);
 
-    // 4b. Staff verifies bank UPI -> records verified money, cancels sold-out order & sets refund_due
+    // 3b. Simulate an unverified UPI order whose item went sold out -> staff bank verification cancels with refund_due!
+    mock.db.orders.unshift({
+      id: 'IB-SOLDOUT-UPI',
+      customer_sub: 'cust-1',
+      customer_name: 'Customer',
+      order_mode: 'Counter Pickup',
+      payment_method: 'UPI_UTR',
+      payment_status: 'pending_upi_verification',
+      order_status: 'new',
+      upi_utr: '776655443322',
+      subtotal: 80,
+      advance_due: 80,
+      items: [{ id: 'chicken-tikka-roll', name: 'Chicken Tikka Roll', qty: 2 }],
+      created_at: new Date().toISOString(),
+    });
     const verifyRes = makeMockRes();
     await adminMod.default(
       {
         method: 'POST',
         headers: { cookie: staffCookie },
-        body: { action: 'verify_upi_payment', orderId, enteredAmount: 80, enteredUtr: '776655443322' },
+        body: { action: 'verify_upi_payment', orderId: 'IB-SOLDOUT-UPI', enteredAmount: 80, enteredUtr: '776655443322' },
       },
       verifyRes
     );
@@ -974,7 +981,7 @@ test('Attack 12: Phone Offline pauses ordering safely, preserves pending UPI dra
   }
 });
 
-test('₹1 Menu Item: chocolate - melody is priced accurately at ₹1 with exact ₹1 UPI QR', async () => {
+test('₹1 Menu Item: chocolate - melody is priced accurately at ₹1 at the counter', async () => {
   const mock = installAdversarialTestDb();
   try {
     const custCookie = makeCookie({ sub: 'cust-1', name: 'Owner Tester', email: 'c@gmail.com' });
@@ -984,13 +991,12 @@ test('₹1 Menu Item: chocolate - melody is priced accurately at ₹1 with exact
         method: 'POST',
         headers: { cookie: custCookie, 'idempotency-key': 'idem-melody-1rs' },
         body: {
-          orderMode: '5km Delivery',
-          deliveryAddress: 'Padmavathi Colony, Mahbubnagar',
+          orderMode: 'Counter Pickup',
           gpsLat: 16.754,
           gpsLng: 78.023,
           customerName: 'Owner Tester',
           customerPhone: '9876543210',
-          paymentMethod: 'UPI_UTR',
+          paymentMethod: 'COD',
           items: [
             {
               id: 'chocolate-melody',
@@ -1006,9 +1012,6 @@ test('₹1 Menu Item: chocolate - melody is priced accurately at ₹1 with exact
     assert.equal(res.statusCode, 201);
     assert.equal(res.body.order.items[0].name, 'chocolate - melody');
     assert.equal(res.body.order.subtotal, 1);
-    assert.equal(res.body.order.advance_due, 1);
-    assert.equal(res.body.paymentQr.amount, 1);
-    assert.match(res.body.paymentQr.upiUri, /am=1&/);
   } finally {
     mock.restore();
   }

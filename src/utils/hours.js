@@ -16,7 +16,6 @@ export function getStoreOpenStatus(now = new Date(), settings = null) {
   }
 
   const manual = settings?.manualOpenOverride || 'auto';
-  const deliveryFlag = settings?.deliveryEnabled !== false;
   try {
     const parts = new Intl.DateTimeFormat('en-IN', {
       timeZone: 'Asia/Kolkata',
@@ -29,12 +28,11 @@ export function getStoreOpenStatus(now = new Date(), settings = null) {
     const minute = Number(parts.find((p) => p.type === 'minute')?.value ?? 0);
     const totalMins = hour * 60 + minute;
 
-    // 10:00 AM (600) through 11:59 PM (1439); delivery 10:00 AM (600) through 9:00 PM (1260)
+    // 10:00 AM (600) through 11:59 PM (1439) for Dine-In & At-Counter orders (no delivery)
     const scheduledOpen = totalMins >= 600 && totalMins <= 1439;
-    const scheduledDelivery = totalMins >= 600 && totalMins <= 1260;
 
     const isOpen = manual === 'open' ? true : manual === 'closed' ? false : scheduledOpen;
-    const isDeliveryOpen = isOpen && deliveryFlag && (manual === 'open' || scheduledDelivery);
+    const isDeliveryOpen = false;
 
     let shortStatus = isOpen ? 'Open till 12 AM' : 'Opens 10 AM';
     let statusText = isOpen ? 'Open Now · Till 12:00 AM' : 'Closed Now · Opens 10:00 AM';

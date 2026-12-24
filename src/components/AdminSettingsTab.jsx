@@ -3,6 +3,7 @@ import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
   AlertCircle,
   AlertTriangle,
+  Award,
   CheckCircle2,
   Clock,
   Database,
@@ -15,11 +16,11 @@ import {
   Scale,
   ShieldAlert,
   Store,
-  Truck,
   X,
 } from 'lucide-react';
 import { requestCustomerLocation } from '../utils/location';
 import { EASE_OUT } from '../utils/motion';
+import AdminQrStudio from './AdminQrStudio';
 
 function RadiusVisualizerMap({ shopLat, shopLng, codRadiusKm, prepayRadiusKm, orders = [] }) {
   const maxR = Math.max(2, Number(prepayRadiusKm) || 15);
@@ -205,12 +206,9 @@ export default function AdminSettingsTab({
   const waValid = Boolean(cleanWa && /^91[6-9]\d{9}$/.test(cleanWa));
   const phoneValid = phoneDigits.length >= 10 && phoneDigits.length <= 13;
   const nameValid = String(settingsForm?.shopName || '').trim().length >= 2;
-  const radiusValid =
-    Number.isFinite(codNum) &&
-    Number.isFinite(prepayNum) &&
-    codNum >= 0.5 &&
-    prepayNum >= 1 &&
-    codNum <= prepayNum;
+  const radiusValid = Number.isFinite(codNum) && codNum >= 0.2 && codNum <= 5;
+  const loyaltyTargetNum = Number(settingsForm?.loyaltyTargetVisits ?? 5);
+  const loyaltyValid = Number.isInteger(loyaltyTargetNum) && loyaltyTargetNum >= 2 && loyaltyTargetNum <= 20;
 
   const canSubmit =
     Boolean(settingsForm) &&
@@ -220,6 +218,7 @@ export default function AdminSettingsTab({
     phoneValid &&
     nameValid &&
     radiusValid &&
+    loyaltyValid &&
     savingKey !== 'settings';
 
   // Build exact Before -> After diff list so owner confirms twice before pushing live
@@ -282,19 +281,34 @@ export default function AdminSettingsTab({
         to: settingsForm.manualOpenOverride,
       },
       {
-        label: 'Home Delivery Switch',
-        from: Boolean(savedSettings.delivery_enabled) ? 'ON' : 'PAUSED',
-        to: settingsForm.deliveryEnabled ? 'ON' : 'PAUSED',
-      },
-      {
-        label: 'COD Radius (km)',
-        from: String(savedSettings.cod_radius_km ?? 5),
+        label: 'In-Shop Counter GPS Radius (km)',
+        from: String(savedSettings.cod_radius_km ?? 0.5),
         to: String(codNum),
       },
       {
-        label: 'Max Prepay Radius (km)',
-        from: String(savedSettings.prepay_radius_km ?? 15),
-        to: String(prepayNum),
+        label: 'Customer Loyalty Card',
+        from: Boolean(savedSettings.loyalty_enabled) ? 'ON' : 'OFF',
+        to: settingsForm.loyaltyEnabled ? 'ON' : 'OFF',
+      },
+      {
+        label: 'Loyalty Visits Required',
+        from: String(savedSettings.loyalty_target_visits ?? 5),
+        to: String(loyaltyTargetNum),
+      },
+      {
+        label: 'Loyalty Reward Text',
+        from: savedSettings.loyalty_reward_text || '',
+        to: (settingsForm.loyaltyRewardText || '').trim(),
+      },
+      {
+        label: 'Google Review Link',
+        from: savedSettings.google_review_url || '',
+        to: (settingsForm.googleReviewUrl || '').trim(),
+      },
+      {
+        label: 'Google Review Poster Headline',
+        from: savedSettings.google_review_headline || '',
+        to: (settingsForm.googleReviewHeadline || '').trim(),
       },
       {
         label: 'Shop GPS Pin',
@@ -310,11 +324,6 @@ export default function AdminSettingsTab({
         label: 'Counter Hours Text',
         from: savedSettings.hours_counter || '',
         to: (settingsForm.hoursCounter || '').trim(),
-      },
-      {
-        label: 'Delivery Hours Text',
-        from: savedSettings.hours_delivery || '',
-        to: (settingsForm.hoursDelivery || '').trim(),
       },
     ];
     return checks.filter((c) => String(c.from).trim() !== String(c.to).trim());
@@ -351,13 +360,18 @@ export default function AdminSettingsTab({
         manualOpenOverride: settingsForm.manualOpenOverride,
         deliveryEnabled: settingsForm.deliveryEnabled,
         codRadiusKm: codNum,
-        prepayRadiusKm: prepayNum,
+        prepayRadiusKm: Math.max(codNum, Number(settingsForm.prepayRadiusKm || 15)),
         shopLat: Number(settingsForm.shopLat),
         shopLng: Number(settingsForm.shopLng),
         upiId: upiVal,
         upiName: settingsForm.upiName.trim(),
         fssaiNumber: fssaiClean,
         customCakeAdvancePct: Number(settingsForm.customCakeAdvancePct),
+        loyaltyEnabled: Boolean(settingsForm.loyaltyEnabled),
+        loyaltyTargetVisits: loyaltyTargetNum,
+        loyaltyRewardText: (settingsForm.loyaltyRewardText || '').trim(),
+        googleReviewUrl: (settingsForm.googleReviewUrl || '').trim(),
+        googleReviewHeadline: (settingsForm.googleReviewHeadline || '').trim(),
       },
       'All shop settings confirmed & pushed live!',
       null,
@@ -525,61 +539,76 @@ export default function AdminSettingsTab({
           </div>
         </section>
 
-        {/* 3. Delivery & Geofence Map */}
+        {/* 3. In-Shop GPS Check & Customer Loyalty Card */}
         <section className="space-y-4 rounded-[24px] bg-white p-4 soft-card-shadow sm:p-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <Truck className="h-4 w-4 text-[#A05D29]" />
+              <Award className="h-4 w-4 text-[#A05D29]" />
               <h3 className="font-display text-lg uppercase text-[#17120F]">
-                3. Delivery &amp; GPS Radius
+                3. In-Shop GPS Check &amp; Loyalty Card
               </h3>
             </div>
             <button
               type="button"
               onClick={() =>
-                setSettingsForm((s) => ({ ...s, deliveryEnabled: !s.deliveryEnabled }))
+                setSettingsForm((s) => ({ ...s, loyaltyEnabled: !s.loyaltyEnabled }))
               }
               className={`min-h-[38px] rounded-full px-4 text-xs font-extrabold text-white ${
-                settingsForm.deliveryEnabled ? 'bg-emerald-600' : 'bg-red-600'
+                settingsForm.loyaltyEnabled ? 'bg-emerald-600' : 'bg-[#665B54]'
               }`}
             >
-              {settingsForm.deliveryEnabled ? 'Delivery ON' : 'Delivery Paused'}
+              {settingsForm.loyaltyEnabled ? 'Loyalty Card ON' : 'Loyalty Card OFF'}
             </button>
           </div>
 
-          <RadiusVisualizerMap
-            shopLat={Number(settingsForm.shopLat)}
-            shopLng={Number(settingsForm.shopLng)}
-            codRadiusKm={codNum}
-            prepayRadiusKm={prepayNum}
-            orders={orders}
-          />
+          <p className="text-xs text-[#665B54]">
+            Delivery is disabled — everyone can view the menu, and only customers who scan a
+            Table/Counter QR inside the bakery or verify GPS within this radius can place orders.
+          </p>
 
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block text-xs font-extrabold">COD Allowed Radius (km)</label>
+              <label className="mb-1 block text-xs font-extrabold">
+                In-Shop Counter GPS Radius (km)
+              </label>
               <input
                 type="number"
-                step="0.5"
-                min="0.5"
-                max="25"
+                step="0.1"
+                min="0.2"
+                max="5"
                 value={settingsForm.codRadiusKm}
                 onChange={(e) => setSettingsForm((s) => ({ ...s, codRadiusKm: e.target.value }))}
                 className="min-h-[44px] w-full rounded-[14px] bg-[#F6F2EB] px-3.5 text-sm font-extrabold"
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-extrabold">Max Prepay Radius (km)</label>
+              <label className="mb-1 block text-xs font-extrabold">
+                Loyalty Visits Needed for Reward
+              </label>
               <input
                 type="number"
-                step="0.5"
-                min="1"
-                max="50"
-                value={settingsForm.prepayRadiusKm}
+                min="2"
+                max="20"
+                value={settingsForm.loyaltyTargetVisits ?? 5}
                 onChange={(e) =>
-                  setSettingsForm((s) => ({ ...s, prepayRadiusKm: e.target.value }))
+                  setSettingsForm((s) => ({ ...s, loyaltyTargetVisits: e.target.value }))
                 }
                 className="min-h-[44px] w-full rounded-[14px] bg-[#F6F2EB] px-3.5 text-sm font-extrabold"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="mb-1 block text-xs font-extrabold">
+                Loyalty Reward Promise (Shown Only When Loyalty Card is ON)
+              </label>
+              <input
+                type="text"
+                maxLength={120}
+                value={settingsForm.loyaltyRewardText ?? ''}
+                onChange={(e) =>
+                  setSettingsForm((s) => ({ ...s, loyaltyRewardText: e.target.value }))
+                }
+                placeholder="e.g. Free Honey or Pineapple Pastry at the Counter"
+                className="min-h-[44px] w-full rounded-[14px] bg-[#F6F2EB] px-3.5 text-xs font-bold"
               />
             </div>
             <div>
@@ -607,7 +636,7 @@ export default function AdminSettingsTab({
           {!radiusValid && (
             <p className="inline-flex items-center gap-1.5 text-xs font-bold text-red-700">
               <AlertCircle className="h-4 w-4" />
-              COD radius must be less than or equal to Max Prepay radius.
+              In-Shop Counter GPS radius must be between 0.2 and 5 km.
             </p>
           )}
 
@@ -631,6 +660,17 @@ export default function AdminSettingsTab({
             <span>Use My Current GPS as Shop Pin</span>
           </button>
         </section>
+
+        {/* Printable Table QRs & Custom Google Review QR */}
+        <AdminQrStudio
+          settingsForm={settingsForm}
+          setSettingsForm={setSettingsForm}
+          shopName={settingsForm.shopName || 'INDIAN BAKERY'}
+          defaultMapsUrl={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+            `${settingsForm.shopLat || 16.753488},${settingsForm.shopLng || 78.022172}`
+          )}`}
+          onError={onError}
+        />
 
         {/* 4. Payments */}
         <section className="rounded-[24px] bg-white p-4 soft-card-shadow sm:p-5">

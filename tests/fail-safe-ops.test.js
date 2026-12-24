@@ -147,6 +147,8 @@ test('Fail-Safe 1: DB error in menu_items or bakery_settings pauses ordering and
           orderMode: 'Counter Pickup',
           customerName: 'Cust',
           customerPhone: '9876543210',
+          gpsLat: 16.7535,
+          gpsLng: 78.0222,
           paymentMethod: 'COD',
           items: [{ id: 'chicken-tikka-roll', qty: 1, selectedSize: 'Classic Roll', selectedVariant: 'Chicken' }],
         },
@@ -233,23 +235,26 @@ test('Fail-Safe 4: isInAppBrowser detects Instagram, WhatsApp, Facebook WebViews
   );
 });
 
-test('Fail-Safe 5: Delivery hours text matches server rule (10:00 AM - 9:00 PM IST)', () => {
-  assert.match(DEFAULT_SETTINGS.hours_delivery, /10:00 AM\s*[–-]\s*9:00 PM/);
-  const at830amIst = new Date('2026-12-24T03:00:00Z'); // 8:30 AM IST
+test('Fail-Safe 5: Delivery is disabled and Counter/Dine-In hours match server rule (10:00 AM - 12:00 AM IST)', () => {
+  assert.match(DEFAULT_SETTINGS.hours_delivery, /Dine-In|No Delivery/i);
+  const at830amIst = new Date('2026-12-24T03:00:00Z'); // 8:30 AM IST (before 10 AM)
   const stEarly = getIstStoreStatus(
-    { manual_open_override: 'auto', delivery_enabled: true, last_counter_heartbeat_at: at830amIst.toISOString() },
+    { manual_open_override: 'auto', delivery_enabled: false, last_counter_heartbeat_at: at830amIst.toISOString() },
     at830amIst
   );
+  assert.equal(stEarly.isOpen, false);
   assert.equal(stEarly.isDeliveryOpen, false);
-  const clientEarly = getStoreOpenStatus(at830amIst, { manualOpenOverride: 'auto', deliveryEnabled: true });
+  const clientEarly = getStoreOpenStatus(at830amIst, { manualOpenOverride: 'auto', deliveryEnabled: false });
+  assert.equal(clientEarly.isOpen, false);
   assert.equal(clientEarly.isDeliveryOpen, false);
 
-  const at11amIst = new Date('2026-12-24T05:30:00Z'); // 11:00 AM IST
+  const at11amIst = new Date('2026-12-24T05:30:00Z'); // 11:00 AM IST (counter open)
   const stOpen = getIstStoreStatus(
-    { manual_open_override: 'auto', delivery_enabled: true, last_counter_heartbeat_at: at11amIst.toISOString() },
+    { manual_open_override: 'auto', delivery_enabled: false, last_counter_heartbeat_at: at11amIst.toISOString() },
     at11amIst
   );
-  assert.equal(stOpen.isDeliveryOpen, true);
+  assert.equal(stOpen.isOpen, true);
+  assert.equal(stOpen.isDeliveryOpen, false);
 });
 
 test('Fail-Safe 6: Owner-only export_backup dumps full database snapshot and blocks Staff (403)', async () => {

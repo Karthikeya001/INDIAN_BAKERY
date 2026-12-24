@@ -26,9 +26,9 @@ export function requestCustomerLocation() {
       },
       (err) => {
         if (err.code === 1) {
-          reject(new Error('Location permission denied. Delivery requires GPS within 15 km; Counter Pickup is paid at counter.'));
+          reject(new Error('Location permission denied. Ordering requires being inside Indian Bakery (scan a Table/Counter QR or allow GPS).'));
         } else {
-          reject(new Error('Could not detect GPS right now. Delivery requires GPS; Counter Pickup works at the counter.'));
+          reject(new Error('Could not detect GPS right now. Scan a Table/Counter QR inside the bakery to order cleanly.'));
         }
       },
       { enableHighAccuracy: true, timeout: 9000, maximumAge: 60000 }
@@ -36,14 +36,12 @@ export function requestCustomerLocation() {
   });
 }
 
-export function computeClientZone({ orderMode, viaTableQr, gps, settings }) {
-  const prepayRadius = Number(settings?.prepayRadiusKm ?? 15);
+export function computeClientZone({ orderMode, viaTableQr, tableVerified = false, gps, settings }) {
+  const inShopRadius = Math.max(0.2, Number(settings?.inShopRadiusKm ?? settings?.codRadiusKm ?? 0.5));
   const shopLat = Number(settings?.shopLat ?? 16.753488);
   const shopLng = Number(settings?.shopLng ?? 78.022172);
   const isDelivery = orderMode === '5km Delivery';
   const isCustomCake = orderMode === 'Custom Cake';
-  const isCounterMode = orderMode === 'Dine-In' || orderMode === 'Counter Pickup';
-  const deliveryEnabled = Boolean(settings?.deliveryEnabled ?? true);
 
   const hasValidGps =
     gps &&
@@ -54,63 +52,61 @@ export function computeClientZone({ orderMode, viaTableQr, gps, settings }) {
 
   const distanceKm = hasValidGps ? haversineKm(shopLat, shopLng, gps.lat, gps.lng) : null;
 
-  if (orderMode === 'Dine-In' && viaTableQr) {
+  if (isDelivery) {
+    return {
+      zone: 'out_of_area',
+      distanceKm,
+      codAllowed: false,
+      deliveryAllowed: false,
+      inShopAllowed: false,
+      prepayRequired: true,
+      label: 'Home delivery is disabled. Ordering is Dine-In & At-Counter only.',
+    };
+  }
+
+  if (viaTableQr && tableVerified) {
     return {
       zone: 'table_qr',
       distanceKm: distanceKm ?? 0,
-      codAllowed: true,
+      codAllowed: !isCustomCake,
       deliveryAllowed: false,
-      prepayRequired: false,
-      label: 'Table QR Claimed · Pay at Counter after staff confirmation',
+      inShopAllowed: true,
+      prepayRequired: isCustomCake,
+      label: 'Verified Table / Counter QR · Inside Indian Bakery ✓',
     };
   }
 
-  if (isCounterMode) {
+  if (distanceKm !== null && distanceKm <= inShopRadius) {
     return {
-      zone: distanceKm !== null ? (distanceKm <= 5 ? 'local_cod' : 'counter_pickup') : 'counter_pickup',
+      zone: 'local_cod',
       distanceKm,
-      codAllowed: true,
+      codAllowed: !isCustomCake,
       deliveryAllowed: false,
-      prepayRequired: false,
-      label:
-        distanceKm !== null
-          ? `GPS claim ${distanceKm} km · Pay at Counter after staff confirm your order`
-          : 'Counter Order · Pay at Counter after staff confirm your order',
+      inShopAllowed: true,
+      prepayRequired: isCustomCake,
+      label: `At the Shop (${distanceKm} km ≤ ${inShopRadius} km) · Ready to Order ✓`,
     };
   }
 
-  if (distanceKm === null) {
+  if (distanceKm !== null) {
     return {
-      zone: 'gps_denied',
-      distanceKm: null,
-      codAllowed: false,
-      deliveryAllowed: false,
-      prepayRequired: true,
-      label: isDelivery
-        ? `Share GPS to check ${prepayRadius} km delivery zone · Advance UPI required`
-        : 'Custom Cake · Advance UPI required before baking',
-    };
-  }
-
-  if (distanceKm <= prepayRadius) {
-    return {
-      zone: 'prepay_15km',
+      zone: 'out_of_area',
       distanceKm,
       codAllowed: false,
-      deliveryAllowed: deliveryEnabled && !isCustomCake,
-      prepayRequired: true,
-      label: isCustomCake
-        ? `GPS claim ${distanceKm} km · Custom Cake advance via UPI required`
-        : `GPS claim ${distanceKm} km (within ${prepayRadius} km) · Advance UPI payment required`,
+      deliveryAllowed: false,
+      inShopAllowed: false,
+      prepayRequired: isCustomCake,
+      label: `You are ${distanceKm} km away. Anyone can browse the menu, but orders can only be placed at Dine-In or the Counter (within ${inShopRadius} km).`,
     };
   }
 
   return {
-    zone: 'out_of_area',
-    distanceKm,
+    zone: 'gps_denied',
+    distanceKm: null,
     codAllowed: false,
     deliveryAllowed: false,
-    prepayRequired: true,
-    label: `GPS claim ${distanceKm} km (> ${prepayRadius} km) · Delivery unavailable; use Counter Pickup`,
+    inShopAllowed: false,
+    prepayRequired: isCustomCake,
+    label: 'Menu open for everyone. Scan a Table/Counter QR inside the bakery (or verify GPS) to order.',
   };
 }

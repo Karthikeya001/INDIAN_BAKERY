@@ -450,7 +450,16 @@ export default function App() {
 
   useEffect(() => {
     const interval = setInterval(() => {
-      setStoreStatus(getStoreOpenStatus(new Date(), storeSettingsRef.current));
+      setStoreStatus((prev) => {
+        if (prev?.counterOffline || prev?.dbUnavailable || prev?.orderingPaused) {
+          return prev;
+        }
+        const nextClock = getStoreOpenStatus(new Date(), storeSettingsRef.current);
+        return {
+          ...prev,
+          ...nextClock,
+        };
+      });
     }, 60000);
     const livePoll = setInterval(() => {
       if (!isAdminRoute && document.visibilityState === 'visible') {
@@ -686,6 +695,69 @@ export default function App() {
       rect
     );
   };
+
+  const handleReorderItems = useCallback(
+    (orderItems = []) => {
+      if (!Array.isArray(orderItems) || orderItems.length === 0) return;
+      const byId = new Map(menuProducts.map((p) => [p.id, p]));
+      let addedCount = 0;
+      const skipped = [];
+
+      for (const line of orderItems) {
+        const live = byId.get(line.id);
+        if (!live || !live.inStock) {
+          skipped.push(line.name || line.id);
+          continue;
+        }
+        const sz =
+          (live.sizes || []).find((s) => s.label === line.selectedSize) || live.sizes?.[0];
+        const unitPrice = sz?.price ?? live.price;
+        const sizeLabel = sz?.label || line.selectedSize || 'Regular';
+        const variantLabel = (live.variants || []).includes(line.selectedVariant)
+          ? line.selectedVariant
+          : live.variants?.[0] || 'Classic';
+        const qty = Math.max(1, Math.min(20, Number(line.qty || 1)));
+        const cartKey = `${live.id}-${sizeLabel}-${variantLabel}`;
+        setCart((prev) => {
+          const existing = prev.find((c) => c.cartKey === cartKey);
+          if (existing) {
+            return prev.map((c) => (c.cartKey === cartKey ? { ...c, qty: Math.min(20, c.qty + qty) } : c));
+          }
+          return [
+            ...prev,
+            {
+              ...live,
+              unitPrice,
+              selectedSize: sizeLabel,
+              selectedVariant: variantLabel,
+              personalNote: line.personalNote || '',
+              cartKey,
+              qty,
+            },
+          ];
+        });
+        addedCount += qty;
+      }
+
+      setOrderModalOpen(false);
+      setBundleOpen(true);
+      if (addedCount > 0) {
+        setAddedToast({
+          name:
+            skipped.length > 0
+              ? `Added ${addedCount} item(s) (${skipped[0]} sold out)`
+              : `Re-added ${addedCount} item(s) to Tray`,
+          price: addedCount,
+          image: byId.get(orderItems[0]?.id)?.sceneImage || '/assets/cinematic/chef-badge.webp',
+          key: Date.now(),
+        });
+        setTimeout(() => {
+          setAddedToast((curr) => (curr && Date.now() - curr.key >= 2900 ? null : curr));
+        }, 3100);
+      }
+    },
+    [menuProducts]
+  );
 
   const handleUpdateQty = (cartKey, nextQty) => {
     if (nextQty <= 0) {
@@ -1441,7 +1513,7 @@ export default function App() {
               <span>{storeMeta.shopAddress}</span>
             </p>
             <p>
-              Counter: {storeMeta.hoursCounter} · Web Delivery: {storeMeta.hoursDelivery}
+              Counter &amp; Dine-In: {storeMeta.hoursCounter} · No Home Delivery
             </p>
             <p className="font-medium text-[var(--ink-muted)]">
               {storeMeta.fssaiNumber}
@@ -1666,6 +1738,7 @@ export default function App() {
             user={user}
             storeSettings={storeSettings}
             onRequireSignIn={() => setSignInGateOpen(true)}
+            onReorder={handleReorderItems}
             onClose={() => setOrderModalOpen(false)}
           />
         )}
@@ -1679,6 +1752,8 @@ export default function App() {
             menuOverrides={menuOverrides}
             customMenuItems={customMenuItems}
             storeSettings={storeSettings}
+            tableQrCode={tableQrCode}
+            tableSig={tableSig}
             onAddToCart={(item) => handleAddToCart(item)}
             onRequireSignIn={() => setSignInGateOpen(true)}
             onOrderCreated={() => refreshLiveStore()}

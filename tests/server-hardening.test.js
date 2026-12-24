@@ -310,7 +310,7 @@ test('Bug 1b: 5km Delivery with gps_denied (null coords) must be rejected (canno
   }
 });
 
-test('Bug 2: Forged viaTableQr=true without server signature sets tableSignatureValid=false (claim only)', () => {
+test('Bug 2: Forged viaTableQr=true without server signature sets tableSignatureValid=false and denies unverified order', () => {
   const res = evaluateZoneRules({
     orderMode: 'Dine-In',
     viaTableQr: true,
@@ -320,12 +320,13 @@ test('Bug 2: Forged viaTableQr=true without server signature sets tableSignature
     settings: {
       shop_lat: 16.753488,
       shop_lng: 78.022172,
-      cod_radius_km: 5,
+      cod_radius_km: 0.5,
       prepay_radius_km: 15,
     },
   });
   assert.equal(res.tableSignatureValid, false);
-  assert.match(res.label, /Claim/i);
+  assert.equal(res.inShopAllowed, false);
+  assert.match(res.label, /scan a Table/i);
 });
 
 test('Bug 3: ₹15 menu item is priced at ₹15 (not ₹20 floor) and tampered variants are rejected', () => {
@@ -534,7 +535,7 @@ test('Hardening 7: Admin sign_table_qr generates valid HMAC signature unlocking 
   }
 });
 
-test('Hardening 8: Empty/boolean GPS values coerce to null (never 0,0) and deny delivery', async () => {
+test('Hardening 8: Empty/boolean GPS values coerce to null (never 0,0) and deny remote counter ordering', async () => {
   const mock = installSupabaseFetchMock();
   try {
     const req = {
@@ -549,12 +550,10 @@ test('Hardening 8: Empty/boolean GPS values coerce to null (never 0,0) and deny 
         }),
       },
       body: {
-        orderMode: '5km Delivery',
+        orderMode: 'Counter Pickup',
         customerName: 'Blank GPS',
         customerPhone: '9876543210',
-        deliveryAddress: 'Station Road, Mahbubnagar',
-        paymentMethod: 'UPI_UTR',
-        upiUtr: '998877665544',
+        paymentMethod: 'COD',
         gpsLat: '',
         gpsLng: false,
         items: [{ id: 'chicken-tikka-roll', qty: 1, selectedSize: 'Classic Roll', selectedVariant: 'Chicken' }],
@@ -562,8 +561,8 @@ test('Hardening 8: Empty/boolean GPS values coerce to null (never 0,0) and deny 
     };
     const res = makeMockRes();
     await ordersMod.default(req, res);
-    assert.equal(res.statusCode, 400);
-    assert.match(res.body.error, /share your GPS location/i);
+    assert.equal(res.statusCode, 403);
+    assert.match(res.body.error, /scan a Table\/Counter QR/i);
   } finally {
     mock.restore();
   }
