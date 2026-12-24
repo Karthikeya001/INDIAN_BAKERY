@@ -143,8 +143,9 @@ export default async function handler(req, res) {
     try {
       const { settings, error: settingsErr } = await getStoreSettingsStrict(sb);
       if (settingsErr || !settings) {
+        const detail = settingsErr?.message ? ` (${settingsErr.message})` : '';
         return res.status(503).json({
-          error: 'Could not read bakery database settings. Ordering is paused.',
+          error: `Could not read bakery database settings${detail}. Ordering is paused.`,
           dbUnavailable: true,
         });
       }

@@ -18,7 +18,7 @@ export function getSupabase() {
   const key = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
   if (!url || !key) return null;
 
-  const sig = `${url}|${key.slice(0, 12)}`;
+  const sig = `${url}|${key.slice(-12)}`;
   if (!cachedClient || cachedKey !== sig) {
     cachedClient = createClient(url, key, {
       auth: { persistSession: false, autoRefreshToken: false },
@@ -252,13 +252,33 @@ export const DEFAULT_SETTINGS = {
   last_backup_exported_at: null,
 };
 
+function detectAnonKeyMistake() {
+  const raw = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+  const parts = raw.split('.');
+  if (parts.length !== 3) return false;
+  try {
+    const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+    return payload?.role === 'anon';
+  } catch {
+    return false;
+  }
+}
+
 export async function getStoreSettingsStrict(sb) {
   if (!sb) {
     return { settings: null, error: new Error('Database not configured.') };
   }
+  if (detectAnonKeyMistake()) {
+    return {
+      settings: null,
+      error: new Error(
+        'Vercel SUPABASE_SERVICE_ROLE_KEY has the public anon key instead of the service_role secret key.'
+      ),
+    };
+  }
   const { data, error } = await sb.from('bakery_settings').select('*').eq('id', 1).maybeSingle();
   if (error || !data) {
-    return { settings: null, error: error || new Error('Missing store settings row.') };
+    return { settings: null, error: error || new Error('Missing store settings row (id = 1).') };
   }
   return { settings: { ...DEFAULT_SETTINGS, ...data }, error: null };
 }
