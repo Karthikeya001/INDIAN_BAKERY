@@ -564,11 +564,8 @@ export default function CounterPwa({
       return undefined;
     }
     fetchSnapshot();
-    const pollId = setInterval(() => {
-      if (document.visibilityState === 'visible') fetchSnapshot({ silent: true });
-    }, 15000);
-    const hbId = setInterval(async () => {
-      if (document.visibilityState !== 'visible') return;
+    const sendHeartbeat = async () => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
       try {
         const hb = await fetch('/api/admin', {
           method: 'POST',
@@ -585,10 +582,19 @@ export default function CounterPwa({
       } catch {
         setIsOffline(true);
       }
-    }, 30000);
+    };
+    const pollId = setInterval(() => {
+      if (document.visibilityState === 'visible') fetchSnapshot({ silent: true });
+    }, 15000);
+    const hbId = setInterval(sendHeartbeat, 30000);
+    const onVisHb = () => {
+      if (document.visibilityState === 'visible') sendHeartbeat();
+    };
+    document.addEventListener('visibilitychange', onVisHb);
     return () => {
       clearInterval(pollId);
       clearInterval(hbId);
+      document.removeEventListener('visibilitychange', onVisHb);
     };
   }, [hasAccess]);
 

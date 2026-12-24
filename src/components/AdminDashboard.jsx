@@ -226,13 +226,8 @@ export default function AdminDashboard({
       return;
     }
     fetchSnapshot();
-    const pollId = setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        fetchSnapshot({ silent: true });
-      }
-    }, 15000);
-    const heartbeatId = setInterval(async () => {
-      if (document.visibilityState !== 'visible') return;
+    const sendHeartbeat = async () => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
       try {
         const hbRes = await fetch('/api/admin', {
           method: 'POST',
@@ -252,10 +247,21 @@ export default function AdminDashboard({
         setIsOffline(true);
         setOfflineReason('Counter device offline — check Wi-Fi.');
       }
-    }, 30000);
+    };
+    const pollId = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        fetchSnapshot({ silent: true });
+      }
+    }, 15000);
+    const heartbeatId = setInterval(sendHeartbeat, 30000);
+    const onVisHb = () => {
+      if (document.visibilityState === 'visible') sendHeartbeat();
+    };
+    document.addEventListener('visibilitychange', onVisHb);
     return () => {
       clearInterval(pollId);
       clearInterval(heartbeatId);
+      document.removeEventListener('visibilitychange', onVisHb);
     };
   }, [hasAdminAccess]);
 

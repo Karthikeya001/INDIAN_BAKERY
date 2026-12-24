@@ -128,6 +128,7 @@ export default function App() {
   const storeMeta = useMemo(() => resolveStoreMeta(storeSettings), [storeSettings]);
   const [menuSource, setMenuSource] = useState('local');
   const [storeStatus, setStoreStatus] = useState(() => getStoreOpenStatus());
+  const [liveStoreChecked, setLiveStoreChecked] = useState(false);
 
   const [activeCategory, setActiveCategory] = useState('All');
   const [dietFilter, setDietFilter] = useState('all');
@@ -285,6 +286,7 @@ export default function App() {
         return data;
       })
       .then((data) => {
+        setLiveStoreChecked(true);
         if (!data) return;
         if (data.settings) setStoreSettings(data.settings);
         if (data.status) {
@@ -308,6 +310,7 @@ export default function App() {
         if (data.realOrderCounts) setRealOrderCounts(data.realOrderCounts);
       })
       .catch(() => {
+        setLiveStoreChecked(true);
         if (typeof navigator !== 'undefined' && navigator.onLine === false) {
           setStoreStatus((prev) => ({
             ...prev,
@@ -916,7 +919,7 @@ export default function App() {
         )}
 
         {/* Fail-Safe Ordering Paused Banner (DB Outage or Counter Device Offline) */}
-        {storeStatus.orderingPaused && (
+        {liveStoreChecked && storeStatus.orderingPaused && (
           <div className="mx-auto max-w-[1200px] px-4 pt-3">
             <div
               role="alert"
