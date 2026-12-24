@@ -1,6 +1,6 @@
 import { OAuth2Client } from 'google-auth-library';
 import { buildSessionCookie, signSession } from '../_session.js';
-import { getSupabase, isOwnerEmail } from '../_supabase.js';
+import { getSessionControl, getSupabase, isOwnerEmail } from '../_supabase.js';
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
@@ -49,8 +49,23 @@ export default async function handler(req, res) {
     };
 
     const sb = getSupabase();
+    let role = isOwner ? 'owner' : 'customer';
+    let tokenVersion = 1;
+
     if (sb) {
       try {
+        const ctrl = await getSessionControl(sb, safeUser.email);
+        tokenVersion = ctrl.tokenVersion || 1;
+
+        if (!isOwner) {
+          const { data: staffRow } = await sb
+            .from('staff_members')
+            .select('active')
+            .eq('email', safeUser.email)
+            .maybeSingle();
+          if (staffRow?.active) role = 'staff';
+        }
+
         const { data: existingCust } = await sb
           .from('customers')
           .select('sub, is_blocked, block_reason')
@@ -76,13 +91,14 @@ export default async function handler(req, res) {
           { onConflict: 'sub' }
         );
       } catch {
-        // Allow auth session creation even if customers table is not seeded yet
+        // Allow auth session creation even if optional tables are not seeded yet
       }
     }
 
+    const sessionUser = { ...safeUser, role, isStaff: role === 'staff', tokenVersion };
     let token;
     try {
-      token = signSession(safeUser);
+      token = signSession(sessionUser);
     } catch {
       return res.status(500).json({
         error: 'Server SESSION_SECRET is missing or too short in Vercel Environment Variables.',
@@ -97,6 +113,9 @@ export default async function handler(req, res) {
         email: safeUser.email,
         picture: safeUser.picture,
         isOwner: safeUser.isOwner,
+        isStaff: role === 'staff',
+        role,
+        authAt: Math.floor(Date.now() / 1000),
       },
     });
   } catch {

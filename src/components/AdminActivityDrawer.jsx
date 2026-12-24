@@ -63,7 +63,26 @@ export default function AdminActivityDrawer({ open, activityLog = [], onClose })
                       </span>
                     </div>
                     <p className="mt-1 text-xs font-bold text-[#17120F]">{entry.summary}</p>
-                    <p className="mt-0.5 text-[10px] text-[#665B54]">{entry.actor_email}</p>
+                    {(entry.old_values || entry.new_values) && (
+                      <div className="mt-1.5 rounded-lg bg-[#F6F2EB] p-2 text-[10px] font-mono text-[#17120F]">
+                        {entry.old_values && (
+                          <div className="truncate text-[#665B54]">
+                            Old: {JSON.stringify(entry.old_values)}
+                          </div>
+                        )}
+                        {entry.new_values && (
+                          <div className="truncate font-bold text-emerald-800">
+                            New: {JSON.stringify(entry.new_values)}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                    <p className="mt-1 text-[10px] text-[#665B54]">
+                      <span className="mr-1.5 rounded bg-[#17120F] px-1.5 py-0.5 text-[9px] font-extrabold text-[#F2B400] uppercase">
+                        {entry.actor_role || 'owner'}
+                      </span>
+                      {entry.actor_email}
+                    </p>
                   </div>
                 ))
               )}

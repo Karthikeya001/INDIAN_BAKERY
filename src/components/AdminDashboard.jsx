@@ -176,8 +176,21 @@ export default function AdminDashboard({
     }
   };
 
+  const hasAdminAccess = Boolean(user?.isOwner || user?.isStaff);
+  const isOwner = Boolean(user?.isOwner);
+  const visibleTabs = useMemo(
+    () => (isOwner ? TABS : TABS.filter((t) => t.id === 'orders' || t.id === 'menu')),
+    [isOwner]
+  );
+
   useEffect(() => {
-    if (!user?.isOwner) {
+    if (user?.isStaff && !['orders', 'menu'].includes(tab)) {
+      setTab('orders');
+    }
+  }, [user?.isStaff, tab]);
+
+  useEffect(() => {
+    if (!hasAdminAccess) {
       setLoading(false);
       return;
     }
@@ -188,7 +201,7 @@ export default function AdminDashboard({
       }
     }, 15000);
     return () => clearInterval(pollId);
-  }, [user?.isOwner]);
+  }, [hasAdminAccess]);
 
   const runAction = async (payload, successMsg, undoConfig = null, customSavingKey = null) => {
     const key =
@@ -213,7 +226,14 @@ export default function AdminDashboard({
       if (!res.ok) {
         setSaveState('failed');
         setSaveMessage('Save failed');
-        setErr(json.error || 'Action failed on server');
+        if (json.requiresFreshAuth) {
+          setErr('SECURITY CHECK: Sign in again with Google (within 5 minutes) to change your UPI ID.');
+          if (window.google?.accounts?.id) {
+            window.google.accounts.id.prompt();
+          }
+        } else {
+          setErr(json.error || 'Action failed on server');
+        }
         return false;
       }
       await fetchSnapshot();
@@ -252,8 +272,8 @@ export default function AdminDashboard({
     onAuthChange(null);
   };
 
-  // Owner Gate Screen (for non-signed-in or non-owner Google accounts)
-  if (!user || !user.isOwner) {
+  // Admin Gate Screen (for non-signed-in or customer Google accounts)
+  if (!user || !hasAdminAccess) {
     const missingClientId = !import.meta.env.VITE_GOOGLE_CLIENT_ID;
     return (
       <div className="min-h-screen bg-[#120D0A] px-4 py-12 text-white">
@@ -261,13 +281,13 @@ export default function AdminDashboard({
           <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[#F2B400]/20 text-[#F2B400]">
             <Lock className="h-6 w-6" />
           </div>
-          <h1 className="font-display mt-3 text-2xl uppercase">Owner Console Protected</h1>
+          <h1 className="font-display mt-3 text-2xl uppercase">Counter &amp; Owner Console</h1>
           <p className="mt-2 text-xs leading-relaxed text-white/75">
             {!authMeta.ownerConfigured
               ? 'OWNER_EMAIL is not configured in Vercel Environment Variables yet. Add your Gmail under Settings → Environment Variables → OWNER_EMAIL, then click Redeploy in Vercel.'
               : user
-                ? `Signed in as ${user.email}, which does not match OWNER_EMAIL on the server.`
-                : 'Sign in with the verified bakery owner Google account (OWNER_EMAIL) to view orders, UPI UTR verifications, stock, customers, and analytics.'}
+                ? `Signed in as ${user.email}, which is not listed as Owner or authorized Staff.`
+                : 'Sign in with the Owner or authorized Counter Staff Google account to manage orders, payments, and sold-out stock.'}
           </p>
 
           {missingClientId && (
@@ -329,6 +349,13 @@ export default function AdminDashboard({
                 <span className="font-display truncate text-base uppercase sm:text-lg">
                   Indian Bakery · Control Room
                 </span>
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold uppercase ${
+                    isOwner ? 'bg-[#F2B400] text-[#17120F]' : 'bg-white/20 text-white'
+                  }`}
+                >
+                  {isOwner ? 'Owner' : 'Staff'}
+                </span>
               </div>
               <p className="truncate text-[11px] text-white/65">{user.email}</p>
             </div>
@@ -366,24 +393,28 @@ export default function AdminDashboard({
               )}
             </AnimatePresence>
 
-            <button
-              type="button"
-              onClick={() => setActivityOpen(true)}
-              aria-label="Activity log"
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-white/12 px-3.5 text-xs font-bold text-white transition hover:bg-white/22"
-            >
-              <History className="h-3.5 w-3.5 text-[#F2B400]" />
-              <span className="hidden sm:inline">Activity</span>
-            </button>
+            {isOwner && (
+              <button
+                type="button"
+                onClick={() => setActivityOpen(true)}
+                aria-label="Activity log"
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-white/12 px-3.5 text-xs font-bold text-white transition hover:bg-white/22"
+              >
+                <History className="h-3.5 w-3.5 text-[#F2B400]" />
+                <span className="hidden sm:inline">Activity</span>
+              </button>
+            )}
 
-            <button
-              type="button"
-              onClick={() => setPreviewOpen(true)}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-white/12 px-3.5 text-xs font-bold text-white transition hover:bg-white/22 xl:hidden"
-            >
-              <Smartphone className="h-4 w-4 text-[#F2B400]" />
-              <span>Phone View</span>
-            </button>
+            {isOwner && (
+              <button
+                type="button"
+                onClick={() => setPreviewOpen(true)}
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-white/12 px-3.5 text-xs font-bold text-white transition hover:bg-white/22 xl:hidden"
+              >
+                <Smartphone className="h-4 w-4 text-[#F2B400]" />
+                <span>Phone View</span>
+              </button>
+            )}
 
             <button
               onClick={fetchSnapshot}
@@ -397,10 +428,10 @@ export default function AdminDashboard({
 
         {/* Sliding Control Room Tab Bar */}
         <nav
-          aria-label="Owner Console Sections"
+          aria-label="Console Sections"
           className="no-scrollbar mx-auto mt-3 flex max-w-[1440px] gap-1.5 overflow-x-auto pb-0.5"
         >
-          {TABS.map((t) => {
+          {visibleTabs.map((t) => {
             const Icon = t.icon;
             const active = tab === t.id;
             const ordersAttention = (data?.telemetry?.pendingUpiCount || 0) + newOrdersCount;
@@ -445,6 +476,34 @@ export default function AdminDashboard({
       </header>
 
       <main className="mx-auto max-w-[1440px] px-3 pt-5 sm:px-5">
+        {isOwner && Array.isArray(data?.ownerAlerts) && data.ownerAlerts.length > 0 && (
+          <div className="mb-4 space-y-2">
+            {data.ownerAlerts.map((al) => (
+              <div
+                key={al.id}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-[18px] border-2 border-red-500 bg-red-50 px-4 py-3 text-xs text-red-900"
+              >
+                <div className="flex items-center gap-2">
+                  <AlertTriangle className="h-4 w-4 shrink-0 text-red-600" />
+                  <div>
+                    <p className="font-extrabold uppercase">{al.title}</p>
+                    <p className="text-[11px] text-red-800">{al.detail}</p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    runAction({ action: 'acknowledge_alert', alertId: al.id }, 'Alert acknowledged')
+                  }
+                  className="min-h-[34px] rounded-full bg-red-600 px-3.5 text-[11px] font-extrabold text-white"
+                >
+                  Acknowledge
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+
         {err && (
           <div className="mb-4 flex items-center justify-between gap-3 rounded-[18px] bg-red-600/12 px-4 py-3 text-xs font-bold text-red-800 ring-1 ring-red-600/25">
             <div className="flex items-center gap-2">
@@ -487,6 +546,7 @@ export default function AdminDashboard({
         {tab === 'orders' && data && (
           <AdminOrdersTab
             orders={data.orders || []}
+            isOwner={isOwner}
             pendingUpiCount={data.telemetry?.pendingUpiCount || 0}
             orderFilter={orderFilter}
             setOrderFilter={setOrderFilter}
@@ -504,7 +564,7 @@ export default function AdminDashboard({
         )}
 
         {/* TAB 2: REAL TELEMETRY & ANALYTICS */}
-        {tab === 'telemetry' && data?.telemetry && (
+        {isOwner && tab === 'telemetry' && data?.telemetry && (
           <AdminAnalyticsTab telemetry={data.telemetry} />
         )}
 
@@ -512,13 +572,14 @@ export default function AdminDashboard({
         {tab === 'menu' && data?.menuItems && (
           <AdminMenuTab
             menuItems={data.menuItems}
+            isOwner={isOwner}
             savingKey={savingId}
             onRunAction={runAction}
           />
         )}
 
         {/* TAB 3B: OFFERS, BANNERS & COMBOS */}
-        {tab === 'offers' && data && (
+        {isOwner && tab === 'offers' && data && (
           <AdminOffersTab
             offers={data.offers || []}
             savingKey={savingId}
@@ -527,7 +588,7 @@ export default function AdminDashboard({
         )}
 
         {/* TAB 4: CUSTOMERS, HISTORY & BLOCKLIST */}
-        {tab === 'customers' && data?.customers && (
+        {isOwner && tab === 'customers' && data?.customers && (
           <AdminCustomersTab
             customers={data.customers}
             orders={data.orders || []}
@@ -537,7 +598,7 @@ export default function AdminDashboard({
         )}
 
         {/* TAB 5: PRIVATE FEEDBACK */}
-        {tab === 'feedback' && data?.feedback && (
+        {isOwner && tab === 'feedback' && data?.feedback && (
           <AdminFeedbackTab
             feedback={data.feedback}
             savingKey={savingId}
@@ -546,12 +607,14 @@ export default function AdminDashboard({
         )}
 
         {/* TAB 6: SHOP, GPS ZONES & UPI SETTINGS */}
-        {tab === 'settings' && settingsForm && (
+        {isOwner && tab === 'settings' && settingsForm && (
           <AdminSettingsTab
             settingsForm={settingsForm}
             setSettingsForm={setSettingsForm}
             savedSettings={data?.settings || {}}
             orders={data?.orders || []}
+            staffMembers={data?.staffMembers || []}
+            ownerEmail={user?.email || ''}
             savingKey={savingId}
             onRunAction={runAction}
             onError={(msg) => setErr(msg)}

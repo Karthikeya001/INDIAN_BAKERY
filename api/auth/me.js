@@ -1,5 +1,5 @@
-import { parseCookies, SESSION_COOKIE_NAME, verifySession } from '../_session.js';
-import { isOwnerConfigured, isOwnerEmail } from '../_supabase.js';
+import { buildClearSessionCookie } from '../_session.js';
+import { getSupabase, isOwnerConfigured, resolveServerSessionActor } from '../_supabase.js';
 
 export default async function handler(req, res) {
   if (req.method !== 'GET') {
@@ -15,11 +15,13 @@ export default async function handler(req, res) {
   );
   const ownerConfigured = isOwnerConfigured();
 
-  const cookies = parseCookies(req.headers?.cookie || '');
-  const token = cookies[SESSION_COOKIE_NAME];
-  const session = verifySession(token);
+  const sb = getSupabase();
+  const actor = await resolveServerSessionActor(req, sb);
 
-  if (!session) {
+  if (!actor || actor.revoked) {
+    if (actor?.revoked) {
+      res.setHeader('Set-Cookie', buildClearSessionCookie());
+    }
     return res.status(200).json({ user: null, authConfigured, ownerConfigured });
   }
 
@@ -27,11 +29,14 @@ export default async function handler(req, res) {
     authConfigured,
     ownerConfigured,
     user: {
-      name: session.name,
-      givenName: session.givenName,
-      email: session.email,
-      picture: session.picture,
-      isOwner: isOwnerEmail(session.email),
+      name: actor.name,
+      givenName: actor.givenName,
+      email: actor.email,
+      picture: actor.picture,
+      isOwner: actor.isOwner,
+      isStaff: actor.isStaff,
+      role: actor.role,
+      authAt: actor.iat || 0,
     },
   });
 }

@@ -61,6 +61,7 @@ function buildWhatsAppUrl(ord) {
 
 function OrderCard({
   ord,
+  isOwner = false,
   savingKey,
   isHighlighted,
   onRunAction,
@@ -71,10 +72,13 @@ function OrderCard({
   const dueAmount = ord.advance_due > 0 && ord.advance_due < ord.subtotal ? ord.advance_due : ord.subtotal;
   const isPendingUpi = ord.payment_status === 'pending_upi_verification';
   const isAwaitingUpi = ord.payment_status === 'awaiting_upi_payment';
+  const isRejectedPay = ord.payment_status === 'rejected';
   const isUnpaidUpi = ord.payment_method === 'UPI_UTR' && ord.payment_status !== 'paid';
+  const isPaid = ord.payment_status === 'paid';
   const busy = savingKey === ord.id;
   const [bankAmount, setBankAmount] = useState('');
   const [bankUtr, setBankUtr] = useState('');
+  const [cashAmount, setCashAmount] = useState('');
 
   return (
     <motion.article
@@ -215,20 +219,51 @@ function OrderCard({
               className={`rounded-full px-2.5 py-0.5 text-[10px] font-extrabold uppercase ${
                 ord.payment_status === 'paid'
                   ? 'bg-emerald-600 text-white'
-                  : ord.payment_status === 'rejected'
-                    ? 'bg-red-600 text-white'
-                    : 'bg-[#F2B400] text-[#17120F]'
+                  : ord.payment_status === 'refund_due'
+                    ? 'bg-amber-600 text-white'
+                    : ord.payment_status === 'refunded'
+                      ? 'bg-emerald-700 text-white'
+                      : ord.payment_status === 'rejected'
+                        ? 'bg-red-600 text-white'
+                        : 'bg-[#F2B400] text-[#17120F]'
               }`}
             >
               {ord.payment_status === 'paid'
                 ? 'Paid ✓'
-                : ord.payment_status === 'rejected'
-                  ? 'Declined'
-                  : isAwaitingUpi
-                    ? 'Unverified · Unpaid'
-                    : 'Unverified · Check Bank'}
+                : ord.payment_status === 'refund_due'
+                  ? 'Refund Due'
+                  : ord.payment_status === 'refunded'
+                    ? 'Refund Sent'
+                    : ord.payment_status === 'rejected'
+                      ? 'Declined'
+                      : isAwaitingUpi
+                        ? 'Unverified · Unpaid'
+                        : 'Unverified · Check Bank'}
             </span>
           </div>
+
+          {ord.payment_status === 'refund_due' && (
+            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-amber-100 px-3 py-2 text-amber-950">
+              <span className="font-extrabold">Refund Due: ₹{ord.verified_amount || dueAmount}</span>
+              {isOwner && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() =>
+                    onRunAction(
+                      { action: 'mark_refunded', orderId: ord.id },
+                      `Marked ₹${ord.verified_amount || dueAmount} refunded for ${ord.id}`,
+                      null,
+                      ord.id
+                    )
+                  }
+                  className="min-h-[34px] rounded-full bg-[#17120F] px-3 text-[11px] font-extrabold text-[#F2B400]"
+                >
+                  Mark Refund Sent
+                </button>
+              )}
+            </div>
+          )}
 
           {isPendingUpi && (
             <div className="mt-2.5 space-y-2 border-t border-black/10 pt-2.5">
@@ -294,6 +329,56 @@ function OrderCard({
         </div>
       )}
 
+      {/* Cash Receipt Recording for Counter Orders */}
+      {ord.payment_method === 'COD' && ord.order_status !== 'cancelled' && (
+        <div className="mt-3 rounded-[16px] bg-[#F6F2EB] p-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-extrabold text-[#17120F] uppercase">
+              Counter Payment · ₹{ord.subtotal}
+            </span>
+            <span
+              className={`rounded-full px-2.5 py-0.5 text-[10px] font-extrabold uppercase ${
+                isPaid ? 'bg-emerald-600 text-white' : 'bg-amber-500/25 text-amber-900'
+              }`}
+            >
+              {isPaid ? `Cash Received ₹${ord.verified_amount || ord.subtotal}` : 'Unpaid · Collect at Counter'}
+            </span>
+          </div>
+          {!isPaid && !isRejectedPay && (
+            <div className="mt-2 flex gap-2">
+              <input
+                type="number"
+                inputMode="numeric"
+                placeholder={`Cash ₹${ord.subtotal}`}
+                value={cashAmount}
+                onChange={(e) => setCashAmount(e.target.value)}
+                aria-label="Cash amount received"
+                className="min-h-[38px] w-28 rounded-[10px] bg-white px-2.5 text-xs font-extrabold text-[#17120F] ring-1 ring-black/15"
+              />
+              <button
+                type="button"
+                disabled={busy || !cashAmount}
+                onClick={() =>
+                  onRunAction(
+                    {
+                      action: 'record_cash_payment',
+                      orderId: ord.id,
+                      enteredAmount: Number(cashAmount),
+                    },
+                    `Recorded ₹${cashAmount} cash received for ${ord.id}`,
+                    null,
+                    ord.id
+                  )
+                }
+                className="min-h-[38px] flex-1 rounded-full bg-emerald-600 px-3 text-xs font-extrabold text-white disabled:opacity-45"
+              >
+                Record Cash Received
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Reject Reason Banner (if cancelled) */}
       {ord.order_status === 'cancelled' && ord.reject_reason && (
         <p className="mt-2.5 rounded-[12px] bg-red-50 px-3 py-2 text-xs font-bold text-red-700">
@@ -305,7 +390,11 @@ function OrderCard({
       <div className="mt-3 flex flex-wrap gap-2 border-t border-black/8 pt-3">
         {ord.order_status === 'new' && (
           <>
-            {isUnpaidUpi ? (
+            {isRejectedPay ? (
+              <span className="inline-flex min-h-[44px] flex-1 items-center justify-center rounded-full bg-red-50 px-3 text-[11px] font-extrabold text-red-800 ring-1 ring-red-400/40">
+                Rejected payment — cannot enter kitchen
+              </span>
+            ) : isUnpaidUpi ? (
               <span className="inline-flex min-h-[44px] flex-1 items-center justify-center rounded-full bg-amber-50 px-3 text-[11px] font-extrabold text-amber-900 ring-1 ring-amber-400/40">
                 Verify bank UPI before cooking
               </span>
@@ -317,11 +406,7 @@ function OrderCard({
                   onRunAction(
                     { action: 'update_order', orderId: ord.id, orderStatus: 'accepted' },
                     `Confirmed counter order ${ord.id}`,
-                    {
-                      label: 'Undo',
-                      payload: { action: 'update_order', orderId: ord.id, orderStatus: 'new' },
-                      successMsg: `Moved ${ord.id} back to New`,
-                    },
+                    null,
                     ord.id
                   )
                 }
@@ -347,16 +432,12 @@ function OrderCard({
           <>
             <button
               type="button"
-              disabled={busy || isUnpaidUpi}
+              disabled={busy || isUnpaidUpi || isRejectedPay}
               onClick={() =>
                 onRunAction(
                   { action: 'update_order', orderId: ord.id, orderStatus: 'preparing' },
                   `${ord.id} moved to Baking`,
-                  {
-                    label: 'Undo',
-                    payload: { action: 'update_order', orderId: ord.id, orderStatus: 'accepted' },
-                    successMsg: `Moved ${ord.id} back to Confirmed`,
-                  },
+                  null,
                   ord.id
                 )
               }
@@ -380,20 +461,12 @@ function OrderCard({
           <>
             <button
               type="button"
-              disabled={busy || isUnpaidUpi}
+              disabled={busy || isUnpaidUpi || isRejectedPay}
               onClick={() =>
                 onRunAction(
                   { action: 'update_order', orderId: ord.id, orderStatus: 'ready' },
                   `${ord.id} marked Ready`,
-                  {
-                    label: 'Undo',
-                    payload: {
-                      action: 'update_order',
-                      orderId: ord.id,
-                      orderStatus: ord.order_status,
-                    },
-                    successMsg: `Moved ${ord.id} back to Preparing`,
-                  },
+                  null,
                   ord.id
                 )
               }
@@ -416,23 +489,21 @@ function OrderCard({
         {ord.order_status === 'ready' && (
           <button
             type="button"
-            disabled={busy}
+            disabled={busy || !isPaid}
             onClick={() =>
               onRunAction(
                 { action: 'update_order', orderId: ord.id, orderStatus: 'completed' },
                 `${ord.id} completed`,
-                {
-                  label: 'Undo',
-                  payload: { action: 'update_order', orderId: ord.id, orderStatus: 'ready' },
-                  successMsg: `Moved ${ord.id} back to Ready`,
-                },
+                null,
                 ord.id
               )
             }
-            className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-full bg-emerald-600 px-4 text-xs font-extrabold text-white disabled:opacity-50"
+            className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-full bg-emerald-600 px-4 text-xs font-extrabold text-white disabled:opacity-45"
           >
             <Check className="h-4 w-4" />
-            <span>Handed Over · Complete</span>
+            <span>
+              {isPaid ? 'Handed Over · Complete' : `Record ₹${ord.subtotal} Cash Above First`}
+            </span>
           </button>
         )}
 
@@ -443,27 +514,17 @@ function OrderCard({
         )}
 
         {ord.order_status === 'cancelled' && (
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() =>
-              onRunAction(
-                {
-                  action: 'update_order',
-                  orderId: ord.id,
-                  orderStatus: 'new',
-                  paymentStatus: ord.payment_method === 'UPI_UTR' ? 'pending_upi_verification' : 'unpaid_cod',
-                },
-                `Restored ${ord.id} to New`,
-                null,
-                ord.id
-              )
-            }
-            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-[#F6F2EB] px-4 text-xs font-bold text-[#17120F]"
+          <span
+            className={`inline-flex items-center gap-1 text-xs font-extrabold ${
+              ord.payment_status === 'refund_due' ? 'text-amber-700' : 'text-[#665B54]'
+            }`}
           >
-            <RotateCcw className="h-3.5 w-3.5" />
-            <span>Restore to New</span>
-          </button>
+            {ord.payment_status === 'refund_due'
+              ? 'Cancelled · Refund Due to Customer'
+              : ord.payment_status === 'refunded'
+                ? 'Cancelled · Refund Sent'
+                : 'Cancelled'}
+          </span>
         )}
       </div>
     </motion.article>
@@ -472,6 +533,7 @@ function OrderCard({
 
 export default function AdminOrdersTab({
   orders = [],
+  isOwner = false,
   pendingUpiCount = 0,
   orderFilter = 'all',
   setOrderFilter,
@@ -535,21 +597,11 @@ export default function AdminOrdersTab({
         action: 'update_order',
         orderId: ord.id,
         orderStatus: 'cancelled',
-        paymentStatus: mode === 'upi' ? 'rejected' : ord.payment_status,
+        paymentStatus: mode === 'upi' ? 'rejected' : undefined,
         rejectReason: reasonText,
       },
       `Rejected ${ord.id}`,
-      {
-        label: 'Undo Reject',
-        payload: {
-          action: 'update_order',
-          orderId: ord.id,
-          orderStatus: ord.order_status,
-          paymentStatus: ord.payment_status,
-          rejectReason: '',
-        },
-        successMsg: `Restored ${ord.id}`,
-      },
+      null,
       ord.id
     );
   };
@@ -622,6 +674,7 @@ export default function AdminOrdersTab({
               <OrderCard
                 key={ord.id}
                 ord={ord}
+                isOwner={isOwner}
                 savingKey={savingKey}
                 isHighlighted={Boolean(highlightedOrderIds[ord.id])}
                 onRunAction={onRunAction}
@@ -687,6 +740,7 @@ export default function AdminOrdersTab({
                   <OrderCard
                     key={ord.id}
                     ord={ord}
+                    isOwner={isOwner}
                     savingKey={savingKey}
                     isHighlighted={Boolean(highlightedOrderIds[ord.id])}
                     onRunAction={onRunAction}
@@ -726,6 +780,7 @@ export default function AdminOrdersTab({
                           <OrderCard
                             key={ord.id}
                             ord={ord}
+                            isOwner={isOwner}
                             savingKey={savingKey}
                             isHighlighted={Boolean(highlightedOrderIds[ord.id])}
                             onRunAction={onRunAction}

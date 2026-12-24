@@ -92,6 +92,55 @@ export function verifyManualUpiPayment({ order, enteredAmount, enteredUtr, actor
 }
 
 /**
+ * Cash receipt recording at the counter (COD or remaining Custom Cake balance).
+ */
+export function recordCashPayment({ order, enteredAmount, actorEmail = 'staff' }) {
+  if (!order) return { ok: false, error: 'Order not found.' };
+  if (order.order_status === 'cancelled') {
+    return { ok: false, error: 'Cannot record cash on a cancelled order.' };
+  }
+  if (order.payment_status === 'rejected') {
+    return { ok: false, error: 'Cannot record cash on a rejected payment order.' };
+  }
+
+  const parsedAmount = Number(enteredAmount);
+  if (!Number.isFinite(parsedAmount) || Math.round(parsedAmount) !== parsedAmount || parsedAmount <= 0) {
+    return { ok: false, error: 'Enter the exact integer ₹ cash amount received.' };
+  }
+
+  const subtotal = Math.round(Number(order.subtotal || 0));
+  const alreadyCollected =
+    order.payment_status === 'paid'
+      ? Math.round(Number(order.verified_amount || order.advance_due || subtotal))
+      : 0;
+
+  if (order.payment_status === 'paid' && alreadyCollected >= subtotal) {
+    return { ok: false, error: 'Full payment for this order is already recorded.' };
+  }
+
+  const expectedRemaining = Math.max(0, subtotal - alreadyCollected);
+  if (parsedAmount !== expectedRemaining) {
+    return {
+      ok: false,
+      error: `Cash amount mismatch: expected ₹${expectedRemaining} remaining (entered ₹${parsedAmount}).`,
+    };
+  }
+
+  const nowIso = new Date().toISOString();
+  return {
+    ok: true,
+    patch: {
+      payment_status: 'paid',
+      verified_amount: alreadyCollected + parsedAmount,
+      verification_source: alreadyCollected > 0 ? 'upi_plus_cash' : 'cash_counter',
+      verified_by: String(actorEmail || 'staff').slice(0, 120),
+      verified_at: nowIso,
+      updated_at: nowIso,
+    },
+  };
+}
+
+/**
  * Webhook extension point for automated payment gateway verification (e.g. Razorpay / Cashfree).
  */
 export function applyGatewayWebhookPayment({ order, gatewayPaymentId, paidAmount, utr = '', provider = 'gateway_webhook' }) {

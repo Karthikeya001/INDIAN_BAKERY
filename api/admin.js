@@ -1,37 +1,135 @@
 import crypto from 'node:crypto';
 import { CANONICAL_CATALOG, getLiveMenuMap } from './_menuCatalog.js';
-import { verifyManualUpiPayment } from './_payments.js';
+import { getExpectedPaymentAmount, recordCashPayment, verifyManualUpiPayment } from './_payments.js';
 import { normalizeTableCode, signTableToken } from './_session.js';
 import {
+  bumpSessionControl,
   getIstStoreStatus,
   getStoreSettings,
   getSupabase,
+  isOwnerEmail,
   isSupabaseConfigured,
-  requireOwner,
+  requireAdminActor,
 } from './_supabase.js';
 
-async function logOwnerActivity(sb, actorEmail, actionType, summary) {
+const VALID_ORDER_TRANSITIONS = {
+  new: new Set(['accepted', 'cancelled']),
+  accepted: new Set(['preparing', 'cancelled']),
+  preparing: new Set(['ready', 'cancelled']),
+  ready: new Set(['completed', 'cancelled']),
+  completed: new Set([]),
+  cancelled: new Set([]),
+};
+
+const OWNER_ONLY_MENU_FIELDS = [
+  'name',
+  'category',
+  'description',
+  'badge',
+  'imageUrl',
+  'veg',
+  'egglessOption',
+  'bestseller',
+  'isFeatured',
+  'isHidden',
+  'price',
+];
+
+function getReceivedMoneyAmount(ord) {
+  if (!ord || ord.order_status === 'cancelled' || ord.payment_status !== 'paid') return 0;
+  const ver = Number(ord.verified_amount);
+  if (Number.isFinite(ver) && ver > 0) return Math.round(ver);
+  if (ord.payment_method === 'UPI_UTR') return getExpectedPaymentAmount(ord);
+  return Math.max(0, Math.round(Number(ord.subtotal || 0)));
+}
+
+async function logAdminActivity(
+  sb,
+  { actor, actionType, targetId = '', oldValues = null, newValues = null, summary = '' }
+) {
+  const row = {
+    actor_email: String(actor?.email || 'owner').slice(0, 120),
+    actor_role: String(actor?.role || 'owner').slice(0, 20),
+    action_type: String(actionType || '').slice(0, 50),
+    target_id: String(targetId || '').slice(0, 80),
+    old_values: oldValues,
+    new_values: newValues,
+    summary: String(summary || '').slice(0, 240),
+  };
   try {
-    await sb.from('admin_activity_log').insert({
-      actor_email: String(actorEmail || 'owner').slice(0, 120),
-      action_type: String(actionType || '').slice(0, 50),
-      summary: String(summary || '').slice(0, 200),
-    });
+    const { error } = await sb.from('admin_activity_log').insert(row);
+    if (error) {
+      await sb.from('admin_activity_log').insert({
+        actor_email: row.actor_email,
+        action_type: row.action_type,
+        summary: row.summary,
+      });
+    }
   } catch {
     // Do not fail primary write if activity log table hasn't been created yet
   }
 }
 
+async function createOwnerAlert(
+  sb,
+  { alertType, severity = 'high', title, detail = '', actorEmail = '', oldValue = '', newValue = '' }
+) {
+  const payload = {
+    alert_type: String(alertType || 'security').slice(0, 50),
+    severity: ['info', 'medium', 'high', 'critical'].includes(severity) ? severity : 'high',
+    title: String(title || '').slice(0, 140),
+    detail: String(detail || '').slice(0, 300),
+    actor_email: String(actorEmail || '').slice(0, 120),
+    old_value: String(oldValue || '').slice(0, 160),
+    new_value: String(newValue || '').slice(0, 160),
+    acknowledged: false,
+  };
+  try {
+    await sb.from('owner_alerts').insert(payload);
+  } catch {
+    // Ignore if owner_alerts table hasn't been created yet
+  }
+  const hookUrl = (process.env.OWNER_ALERT_WEBHOOK_URL || '').trim();
+  if (hookUrl) {
+    try {
+      await fetch(hookUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...payload, timestamp: new Date().toISOString() }),
+      });
+    } catch {
+      // Do not fail primary request if external webhook fails
+    }
+  }
+}
+
+function mergePendingAndRecentOrders(pendingRows = [], recentRows = []) {
+  const map = new Map();
+  for (const row of pendingRows || []) {
+    if (row?.id) map.set(row.id, row);
+  }
+  for (const row of recentRows || []) {
+    if (row?.id && !map.has(row.id)) map.set(row.id, row);
+  }
+  return Array.from(map.values()).sort((a, b) => {
+    const ta = new Date(a.created_at || 0).getTime();
+    const tb = new Date(b.created_at || 0).getTime();
+    return tb - ta;
+  });
+}
+
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
-  const owner = requireOwner(req, res);
-  if (!owner) return;
+  const actor = await requireAdminActor(req, res);
+  if (!actor) return;
 
   const sb = getSupabase();
   if (!sb) {
     return res.status(200).json({
       supabaseConfigured: isSupabaseConfigured(),
-      owner,
+      role: actor.role,
+      owner: actor.isOwner ? actor : null,
+      actor,
       error: 'Connect SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in Vercel to enable live Admin sync.',
     });
   }
@@ -41,46 +139,102 @@ export default async function handler(req, res) {
       const settings = await getStoreSettings(sb);
       const status = getIstStoreStatus(settings);
       const liveMenu = await getLiveMenuMap(sb);
+      const isOwner = actor.role === 'owner';
 
-      const [{ data: orders }, { data: customers }, { data: feedback }, { data: events }] =
-        await Promise.all([
-          sb.from('orders').select('*').order('created_at', { ascending: false }).limit(200),
-          sb.from('customers').select('*').order('last_seen_at', { ascending: false }).limit(150),
-          sb.from('feedback').select('*').order('created_at', { ascending: false }).limit(100),
-          sb
-            .from('analytics_events')
-            .select('event_type, product_id, table_code, created_at')
-            .order('created_at', { ascending: false })
-            .limit(400),
-        ]);
+      const sevenDaysAgoIso = new Date(Date.now() - 7 * 86400000).toISOString();
+      const [
+        { data: pendingOrders },
+        { data: recentOrders },
+        { data: weekOrders },
+        customersRes,
+        feedbackRes,
+        eventsRes,
+      ] = await Promise.all([
+        // Never hide old pending, active, or refund_due orders behind the 200-order cap
+        sb
+          .from('orders')
+          .select('*')
+          .or(
+            'order_status.in.(new,accepted,preparing,ready),payment_status.in.(awaiting_upi_payment,pending_upi_verification,refund_due)'
+          )
+          .order('created_at', { ascending: false }),
+        sb.from('orders').select('*').order('created_at', { ascending: false }).limit(200),
+        sb
+          .from('orders')
+          .select('*')
+          .gte('created_at', sevenDaysAgoIso)
+          .order('created_at', { ascending: false }),
+        isOwner
+          ? sb.from('customers').select('*').order('last_seen_at', { ascending: false }).limit(150)
+          : Promise.resolve({ data: [] }),
+        isOwner
+          ? sb.from('feedback').select('*').order('created_at', { ascending: false }).limit(100)
+          : Promise.resolve({ data: [] }),
+        isOwner
+          ? sb
+              .from('analytics_events')
+              .select('event_type, product_id, table_code, created_at')
+              .order('created_at', { ascending: false })
+              .limit(400)
+          : Promise.resolve({ data: [] }),
+      ]);
+
+      const safeOrders = mergePendingAndRecentOrders(pendingOrders, recentOrders);
+      const telemetryOrders = mergePendingAndRecentOrders(safeOrders, weekOrders);
+      const safeEvents = eventsRes?.data || [];
+      const customers = customersRes?.data || [];
+      const feedback = feedbackRes?.data || [];
 
       let offers = [];
-      try {
-        const { data: offerRows } = await sb
-          .from('offers')
-          .select('*')
-          .order('updated_at', { ascending: false });
-        if (Array.isArray(offerRows)) offers = offerRows;
-      } catch {
-        offers = [];
-      }
-
       let activityLog = [];
-      try {
-        const { data: logRows } = await sb
-          .from('admin_activity_log')
-          .select('*')
-          .order('created_at', { ascending: false })
-          .limit(35);
-        if (Array.isArray(logRows)) activityLog = logRows;
-      } catch {
-        activityLog = [];
+      let staffMembers = [];
+      let ownerAlerts = [];
+
+      if (isOwner) {
+        try {
+          const { data: offerRows } = await sb
+            .from('offers')
+            .select('*')
+            .order('updated_at', { ascending: false });
+          if (Array.isArray(offerRows)) offers = offerRows;
+        } catch {
+          offers = [];
+        }
+
+        try {
+          const { data: logRows } = await sb
+            .from('admin_activity_log')
+            .select('*')
+            .order('created_at', { ascending: false })
+            .limit(40);
+          if (Array.isArray(logRows)) activityLog = logRows;
+        } catch {
+          activityLog = [];
+        }
+
+        try {
+          const { data: staffRows } = await sb
+            .from('staff_members')
+            .select('*')
+            .order('created_at', { ascending: false });
+          if (Array.isArray(staffRows)) staffMembers = staffRows;
+        } catch {
+          staffMembers = [];
+        }
+
+        try {
+          const { data: alertRows } = await sb
+            .from('owner_alerts')
+            .select('*')
+            .eq('acknowledged', false)
+            .order('created_at', { ascending: false })
+            .limit(15);
+          if (Array.isArray(alertRows)) ownerAlerts = alertRows;
+        } catch {
+          ownerAlerts = [];
+        }
       }
 
-      const safeOrders = orders || [];
-      const safeEvents = events || [];
-
-      // Compute IST today boundary + 7-day + hourly breakdown cleanly
       const istDayFmt = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' });
       const istHourFmt = new Intl.DateTimeFormat('en-IN', {
         timeZone: 'Asia/Kolkata',
@@ -116,33 +270,38 @@ export default async function handler(req, res) {
       let todayOrdersCount = 0;
       let todayRevenue = 0;
       let pendingUpiCount = 0;
+      let refundDueCount = 0;
       let codCount = 0;
       let prepaidCount = 0;
       let egglessCount = 0;
       const itemSalesMap = {};
       const zoneCounts = {};
 
-      for (const ord of safeOrders) {
+      for (const ord of telemetryOrders) {
         const created = new Date(ord.created_at);
         const ordDay = istDayFmt.format(created);
+        // Revenue strictly counts money actually received (verified paid, not cancelled/refunded)
+        const receivedMoney = getReceivedMoneyAmount(ord);
+
         if (ordDay === todayIst && ord.order_status !== 'cancelled') {
           todayOrdersCount += 1;
-          todayRevenue += Number(ord.subtotal || 0);
+          todayRevenue += receivedMoney;
         }
         if (ord.order_status !== 'cancelled') {
           const dayRow = dayBucketMap.get(ordDay);
           if (dayRow) {
             dayRow.orders += 1;
-            dayRow.revenue += Number(ord.subtotal || 0);
+            dayRow.revenue += receivedMoney;
           }
           const hNum = Number(istHourFmt.format(created));
           const hourRow = hourBucketMap.get(hNum);
           if (hourRow) {
             hourRow.orders += 1;
-            hourRow.revenue += Number(ord.subtotal || 0);
+            hourRow.revenue += receivedMoney;
           }
         }
         if (ord.payment_status === 'pending_upi_verification') pendingUpiCount += 1;
+        if (ord.payment_status === 'refund_due') refundDueCount += 1;
         if (ord.payment_method === 'COD') codCount += 1;
         if (ord.payment_method === 'UPI_UTR') prepaidCount += 1;
         if (ord.is_eggless_order) egglessCount += 1;
@@ -170,21 +329,34 @@ export default async function handler(req, res) {
         .slice(0, 8)
         .map(([name, qty]) => ({ name, qty }));
 
+      const visibleSettings = isOwner
+        ? settings
+        : {
+            shop_name: settings.shop_name,
+            manual_open_override: settings.manual_open_override,
+            delivery_enabled: settings.delivery_enabled,
+          };
+
       return res.status(200).json({
         supabaseConfigured: true,
-        owner,
-        settings,
+        role: actor.role,
+        actor,
+        owner: isOwner ? actor : null,
+        settings: visibleSettings,
         status,
         orders: safeOrders,
-        customers: customers || [],
-        feedback: feedback || [],
+        customers,
+        feedback,
         offers,
         activityLog,
+        staffMembers,
+        ownerAlerts,
         menuItems: Array.from(liveMenu.values()).filter((it) => !it.is_deleted),
         telemetry: {
           todayOrdersCount,
           todayRevenue,
           pendingUpiCount,
+          refundDueCount,
           codCount,
           prepaidCount,
           egglessCount,
@@ -210,6 +382,21 @@ export default async function handler(req, res) {
     }
 
     const action = String(body.action || '');
+    const isOwner = actor.role === 'owner';
+
+    const STAFF_ALLOWED_ACTIONS = new Set([
+      'update_order',
+      'verify_upi_payment',
+      'record_cash_payment',
+      'update_menu_item',
+      'bulk_update_menu',
+    ]);
+
+    if (!isOwner && !STAFF_ALLOWED_ACTIONS.has(action)) {
+      return res.status(403).json({
+        error: 'Forbidden: Staff accounts can manage orders, payments, and sold-out stock only.',
+      });
+    }
 
     if (action === 'update_order') {
       const orderId = String(body.orderId || '').trim().slice(0, 40);
@@ -228,51 +415,86 @@ export default async function handler(req, res) {
       }
 
       const patch = { updated_at: new Date().toISOString() };
-      if (
-        ['new', 'accepted', 'preparing', 'ready', 'completed', 'cancelled'].includes(
-          body.orderStatus
-        )
-      ) {
-        patch.order_status = body.orderStatus;
+      const requestedStatus = body.orderStatus !== undefined ? String(body.orderStatus).trim() : null;
+      if (requestedStatus !== null) {
+        if (!['new', 'accepted', 'preparing', 'ready', 'completed', 'cancelled'].includes(requestedStatus)) {
+          return res.status(400).json({ error: 'Invalid order status value.' });
+        }
+        if (requestedStatus !== existingOrder.order_status) {
+          const allowedNext = VALID_ORDER_TRANSITIONS[existingOrder.order_status] || new Set();
+          if (!allowedNext.has(requestedStatus)) {
+            return res.status(400).json({
+              error: `Invalid status step: cannot move from "${existingOrder.order_status}" to "${requestedStatus}".`,
+            });
+          }
+          patch.order_status = requestedStatus;
+        }
       }
-      if (
-        ['unpaid_cod', 'awaiting_upi_payment', 'pending_upi_verification', 'paid', 'rejected'].includes(
-          body.paymentStatus
-        )
-      ) {
-        if (body.paymentStatus === 'paid' && existingOrder.payment_method === 'UPI_UTR') {
+
+      if (body.paymentStatus !== undefined) {
+        const reqPay = String(body.paymentStatus).trim();
+        if (
+          ![
+            'unpaid_cod',
+            'awaiting_upi_payment',
+            'pending_upi_verification',
+            'paid',
+            'rejected',
+            'refund_due',
+            'refunded',
+          ].includes(reqPay)
+        ) {
+          return res.status(400).json({ error: 'Invalid payment status value.' });
+        }
+        if (reqPay === 'paid') {
           return res.status(400).json({
-            error: 'Use Bank App Verification (enter both ₹ amount and UTR) to mark a UPI order paid.',
+            error: 'Use Bank App UPI Verification or Cash Received recording to mark an order paid.',
           });
         }
-        patch.payment_status = body.paymentStatus;
+        if (reqPay === 'refunded' && !isOwner) {
+          return res.status(403).json({ error: 'Only the Owner can mark a refund completed.' });
+        }
+        patch.payment_status = reqPay;
       }
 
       const targetStatus = patch.order_status || existingOrder.order_status;
       const effectivePayStatus = patch.payment_status || existingOrder.payment_status;
 
-      // Rule 11: No unpaid UPI order may cook or complete; new counter orders must be confirmed first
+      // Rejected payments can never enter the kitchen or progress forward
+      if (
+        effectivePayStatus === 'rejected' &&
+        ['accepted', 'preparing', 'ready', 'completed'].includes(targetStatus)
+      ) {
+        return res.status(400).json({
+          error: 'Orders with a rejected payment cannot move to the kitchen.',
+        });
+      }
+
       if (['preparing', 'ready', 'completed'].includes(targetStatus)) {
         if (existingOrder.payment_method === 'UPI_UTR' && effectivePayStatus !== 'paid') {
           return res.status(400).json({
             error: 'Cannot cook or complete an unpaid UPI order until bank payment is verified.',
           });
         }
-        if (
-          existingOrder.payment_method === 'COD' &&
-          existingOrder.order_status === 'new' &&
-          targetStatus === 'preparing'
-        ) {
-          return res.status(400).json({
-            error: 'Confirm this counter order before moving it to the kitchen.',
-          });
-        }
       }
 
-      if (body.rejectReason !== undefined) {
+      if (targetStatus === 'completed' && effectivePayStatus !== 'paid') {
+        return res.status(400).json({
+          error: 'Order cannot be completed until payment or cash received is recorded.',
+        });
+      }
+
+      if (targetStatus === 'cancelled') {
+        const reason = String(body.rejectReason || existingOrder.reject_reason || '').trim().slice(0, 160);
+        if (reason.length < 3) {
+          return res.status(400).json({ error: 'Cancelling an order requires a clear reason.' });
+        }
+        patch.reject_reason = reason;
+        if (existingOrder.payment_status === 'paid') {
+          patch.payment_status = 'refund_due';
+        }
+      } else if (body.rejectReason !== undefined) {
         patch.reject_reason = String(body.rejectReason || '').trim().slice(0, 160);
-      } else if (patch.order_status && patch.order_status !== 'cancelled') {
-        patch.reject_reason = '';
       }
 
       let { data, error } = await sb
@@ -282,7 +504,6 @@ export default async function handler(req, res) {
         .select()
         .single();
 
-      // Graceful fallback if reject_reason column hasn't been added via supabase_upgrade_v2.sql yet
       if (error && Object.prototype.hasOwnProperty.call(patch, 'reject_reason')) {
         const { reject_reason: _omit, ...fallbackPatch } = patch;
         ({ data, error } = await sb
@@ -295,7 +516,6 @@ export default async function handler(req, res) {
 
       if (error) return res.status(400).json({ error: 'Order update failed.' });
 
-      // Recompute customer lifetime totals whenever order_status changes so cancelled orders do not stay counted
       if (patch.order_status && data?.customer_sub) {
         try {
           const { data: activeOrders } = await sb
@@ -314,44 +534,52 @@ export default async function handler(req, res) {
               .eq('sub', data.customer_sub);
           }
         } catch {
-          // Do not fail primary order status update if customer stats sync fails
+          // Do not fail order update if stats sync fails
         }
       }
 
-      await logOwnerActivity(
-        sb,
-        owner.email,
-        'update_order',
-        `Order ${orderId}: ${[patch.order_status, patch.payment_status].filter(Boolean).join(' · ')}`
-      );
+      await logAdminActivity(sb, {
+        actor,
+        actionType: 'update_order',
+        targetId: orderId,
+        oldValues: {
+          order_status: existingOrder.order_status,
+          payment_status: existingOrder.payment_status,
+        },
+        newValues: {
+          order_status: data.order_status,
+          payment_status: data.payment_status,
+          ...(patch.reject_reason ? { reject_reason: patch.reject_reason } : {}),
+        },
+        summary: `Order ${orderId}: ${existingOrder.order_status} → ${data.order_status}${
+          data.payment_status !== existingOrder.payment_status
+            ? ` (${existingOrder.payment_status} → ${data.payment_status})`
+            : ''
+        }`,
+      });
       return res.status(200).json({ order: data });
     }
 
     if (action === 'verify_upi_payment') {
       const orderId = String(body.orderId || '').trim().slice(0, 40);
-      if (!orderId) {
-        return res.status(400).json({ error: 'Missing order ID.' });
-      }
+      if (!orderId) return res.status(400).json({ error: 'Missing order ID.' });
+
       const { data: existingOrder } = await sb
         .from('orders')
         .select('*')
         .eq('id', orderId)
         .maybeSingle();
 
-      if (!existingOrder) {
-        return res.status(404).json({ error: 'Order not found.' });
-      }
+      if (!existingOrder) return res.status(404).json({ error: 'Order not found.' });
 
       const check = verifyManualUpiPayment({
         order: existingOrder,
         enteredAmount: body.enteredAmount,
         enteredUtr: body.enteredUtr,
-        actorEmail: owner.email,
+        actorEmail: actor.email,
       });
 
-      if (!check.ok) {
-        return res.status(400).json({ error: check.error });
-      }
+      if (!check.ok) return res.status(400).json({ error: check.error });
 
       let { data, error } = await sb
         .from('orders')
@@ -360,7 +588,6 @@ export default async function handler(req, res) {
         .select()
         .single();
 
-      // Safe fallback if v4 audit columns haven't been added via supabase_upgrade_v4.sql yet
       if (error) {
         ({ data, error } = await sb
           .from('orders')
@@ -376,13 +603,376 @@ export default async function handler(req, res) {
 
       if (error) return res.status(400).json({ error: 'Could not verify UPI payment.' });
 
-      await logOwnerActivity(
-        sb,
-        owner.email,
-        'verify_upi_payment',
-        `Verified ₹${check.patch.verified_amount} (UTR ${check.patch.verified_utr}) for ${orderId}`
-      );
+      await logAdminActivity(sb, {
+        actor,
+        actionType: 'verify_upi_payment',
+        targetId: orderId,
+        oldValues: {
+          payment_status: existingOrder.payment_status,
+          verified_amount: existingOrder.verified_amount ?? 0,
+        },
+        newValues: {
+          payment_status: data.payment_status,
+          verified_amount: check.patch.verified_amount,
+          verified_utr: check.patch.verified_utr,
+        },
+        summary: `Verified ₹${check.patch.verified_amount} UPI (UTR ${check.patch.verified_utr}) for ${orderId}`,
+      });
       return res.status(200).json({ order: data });
+    }
+
+    if (action === 'record_cash_payment') {
+      const orderId = String(body.orderId || '').trim().slice(0, 40);
+      if (!orderId) return res.status(400).json({ error: 'Missing order ID.' });
+
+      const { data: existingOrder } = await sb
+        .from('orders')
+        .select('*')
+        .eq('id', orderId)
+        .maybeSingle();
+
+      if (!existingOrder) return res.status(404).json({ error: 'Order not found.' });
+
+      const cashCheck = recordCashPayment({
+        order: existingOrder,
+        enteredAmount: body.enteredAmount,
+        actorEmail: actor.email,
+      });
+      if (!cashCheck.ok) return res.status(400).json({ error: cashCheck.error });
+
+      let { data, error } = await sb
+        .from('orders')
+        .update(cashCheck.patch)
+        .eq('id', orderId)
+        .select()
+        .single();
+
+      if (error) {
+        ({ data, error } = await sb
+          .from('orders')
+          .update({
+            payment_status: cashCheck.patch.payment_status,
+            updated_at: cashCheck.patch.updated_at,
+          })
+          .eq('id', orderId)
+          .select()
+          .single());
+      }
+
+      if (error) return res.status(400).json({ error: 'Could not record cash payment.' });
+
+      await logAdminActivity(sb, {
+        actor,
+        actionType: 'record_cash_payment',
+        targetId: orderId,
+        oldValues: {
+          payment_status: existingOrder.payment_status,
+          verified_amount: existingOrder.verified_amount ?? 0,
+        },
+        newValues: {
+          payment_status: data.payment_status,
+          verified_amount: cashCheck.patch.verified_amount,
+        },
+        summary: `Recorded ₹${body.enteredAmount} cash received for ${orderId}`,
+      });
+      return res.status(200).json({ order: data });
+    }
+
+    if (action === 'mark_refunded') {
+      if (!isOwner) return res.status(403).json({ error: 'Only Owner can mark a refund sent.' });
+      const orderId = String(body.orderId || '').trim().slice(0, 40);
+      if (!orderId) return res.status(400).json({ error: 'Missing order ID.' });
+
+      const { data: existingOrder } = await sb
+        .from('orders')
+        .select('*')
+        .eq('id', orderId)
+        .maybeSingle();
+      if (!existingOrder || existingOrder.payment_status !== 'refund_due') {
+        return res.status(400).json({ error: 'Only orders with "refund_due" can be marked refunded.' });
+      }
+
+      const nowIso = new Date().toISOString();
+      let { data, error } = await sb
+        .from('orders')
+        .update({
+          payment_status: 'refunded',
+          refund_marked_at: nowIso,
+          refund_by: actor.email,
+          updated_at: nowIso,
+        })
+        .eq('id', orderId)
+        .select()
+        .single();
+
+      if (error) {
+        ({ data, error } = await sb
+          .from('orders')
+          .update({ payment_status: 'refunded', updated_at: nowIso })
+          .eq('id', orderId)
+          .select()
+          .single());
+      }
+      if (error) return res.status(400).json({ error: 'Could not mark order refunded.' });
+
+      await logAdminActivity(sb, {
+        actor,
+        actionType: 'mark_refunded',
+        targetId: orderId,
+        oldValues: { payment_status: 'refund_due' },
+        newValues: { payment_status: 'refunded' },
+        summary: `Marked refund sent for ${orderId}`,
+      });
+      return res.status(200).json({ order: data });
+    }
+
+    if (action === 'update_menu_item') {
+      const itemId = String(body.itemId || '').slice(0, 80);
+      if (!itemId) {
+        return res.status(400).json({ error: 'Missing menu item ID.' });
+      }
+
+      if (!isOwner) {
+        const hasRestricted = OWNER_ONLY_MENU_FIELDS.some((k) => body[k] !== undefined);
+        if (hasRestricted || typeof body.inStock !== 'boolean') {
+          return res.status(403).json({
+            error: 'Forbidden: Staff can only mark menu items Sold Out or In Stock.',
+          });
+        }
+      }
+
+      if (CANONICAL_CATALOG.has(itemId)) {
+        await getLiveMenuMap(sb);
+      }
+
+      const { data: beforeItem } = await sb
+        .from('menu_items')
+        .select('*')
+        .eq('id', itemId)
+        .maybeSingle();
+
+      const patch = { updated_at: new Date().toISOString() };
+      if (body.name !== undefined) {
+        const cleanName = String(body.name || '').trim().slice(0, 80);
+        if (cleanName.length < 2) {
+          return res.status(400).json({ error: 'Dish name must be at least 2 characters.' });
+        }
+        patch.name = cleanName;
+      }
+      if (body.category !== undefined) {
+        const cat = String(body.category || '').trim().slice(0, 50);
+        if (cat) {
+          patch.category = cat;
+          patch.group_name = cat;
+        }
+      }
+      if (body.description !== undefined) {
+        patch.description = String(body.description || '').trim().slice(0, 220);
+      }
+      if (body.badge !== undefined) {
+        patch.badge = String(body.badge || '').trim().slice(0, 30);
+      }
+      if (body.imageUrl !== undefined) {
+        patch.image_url = String(body.imageUrl || '').trim().slice(0, 500);
+      }
+      if (typeof body.veg === 'boolean') patch.veg = body.veg;
+      if (typeof body.egglessOption === 'boolean') patch.eggless_option = body.egglessOption;
+      if (typeof body.inStock === 'boolean') patch.in_stock = body.inStock;
+      if (typeof body.bestseller === 'boolean') patch.bestseller = body.bestseller;
+      if (typeof body.isFeatured === 'boolean') patch.is_featured = body.isFeatured;
+      if (typeof body.isHidden === 'boolean') patch.is_hidden = body.isHidden;
+      if (body.price !== undefined) {
+        const p = Number(body.price);
+        if (!Number.isInteger(p) || p < 10 || p > 25000) {
+          return res.status(400).json({ error: 'Price must be an integer between ₹10 and ₹25,000.' });
+        }
+        patch.price = p;
+      }
+
+      let { data, error } = await sb
+        .from('menu_items')
+        .update(patch)
+        .eq('id', itemId)
+        .select()
+        .single();
+
+      if (error) {
+        const legacyPatch = {};
+        if ('price' in patch) legacyPatch.price = patch.price;
+        if ('in_stock' in patch) legacyPatch.in_stock = patch.in_stock;
+        if ('bestseller' in patch) legacyPatch.bestseller = patch.bestseller;
+        if ('name' in patch) legacyPatch.name = patch.name;
+        if (Object.keys(legacyPatch).length > 0) {
+          legacyPatch.updated_at = patch.updated_at;
+          ({ data, error } = await sb
+            .from('menu_items')
+            .update(legacyPatch)
+            .eq('id', itemId)
+            .select()
+            .single());
+        }
+      }
+
+      if (error) return res.status(400).json({ error: 'Menu item update failed.' });
+
+      const oldVals = {};
+      const newVals = {};
+      for (const k of ['price', 'in_stock', 'name', 'is_hidden', 'bestseller']) {
+        if (k in patch) {
+          oldVals[k] = beforeItem?.[k] ?? null;
+          newVals[k] = data?.[k] ?? patch[k];
+        }
+      }
+
+      await logAdminActivity(sb, {
+        actor,
+        actionType: 'update_menu_item',
+        targetId: itemId,
+        oldValues: oldVals,
+        newValues: newVals,
+        summary: `Updated "${data.name || itemId}"`,
+      });
+      return res.status(200).json({ item: data });
+    }
+
+    if (action === 'bulk_update_menu') {
+      const rawIds = Array.isArray(body.itemIds) ? body.itemIds : [];
+      const itemIds = rawIds.map((x) => String(x || '').slice(0, 80)).filter(Boolean).slice(0, 100);
+      if (itemIds.length === 0) {
+        return res.status(400).json({ error: 'Select at least 1 menu item first.' });
+      }
+      const p = body.patch || {};
+      if (!isOwner && (p.isHidden !== undefined || p.bestseller !== undefined || typeof p.inStock !== 'boolean')) {
+        return res.status(403).json({
+          error: 'Forbidden: Staff bulk actions are limited to In Stock / Sold Out.',
+        });
+      }
+
+      const patch = { updated_at: new Date().toISOString() };
+      if (typeof p.inStock === 'boolean') patch.in_stock = p.inStock;
+      if (typeof p.isHidden === 'boolean') patch.is_hidden = p.isHidden;
+      if (typeof p.bestseller === 'boolean') patch.bestseller = p.bestseller;
+      if (Object.keys(patch).length <= 1) {
+        return res.status(400).json({ error: 'No bulk changes specified.' });
+      }
+      await getLiveMenuMap(sb);
+      const { error } = await sb.from('menu_items').update(patch).in('id', itemIds);
+      if (error) return res.status(400).json({ error: 'Bulk menu update failed.' });
+
+      await logAdminActivity(sb, {
+        actor,
+        actionType: 'bulk_update_menu',
+        targetId: `${itemIds.length} items`,
+        oldValues: null,
+        newValues: patch,
+        summary: `Bulk updated ${itemIds.length} menu items`,
+      });
+      return res.status(200).json({ updatedCount: itemIds.length });
+    }
+
+    // All remaining actions require Owner role strictly
+    if (!isOwner) {
+      return res.status(403).json({ error: 'Forbidden: Only the Owner can perform this action.' });
+    }
+
+    if (action === 'add_staff') {
+      const email = String(body.email || '').trim().toLowerCase().slice(0, 120);
+      const name = String(body.name || 'Counter Staff').trim().slice(0, 60) || 'Counter Staff';
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        return res.status(400).json({ error: 'Enter a valid Google email address for staff.' });
+      }
+      if (isOwnerEmail(email)) {
+        return res.status(400).json({ error: 'This email is already the Owner.' });
+      }
+      const nowIso = new Date().toISOString();
+      const { data, error } = await sb
+        .from('staff_members')
+        .upsert(
+          { email, name, role: 'staff', active: true, added_by: actor.email, updated_at: nowIso },
+          { onConflict: 'email' }
+        )
+        .select()
+        .single();
+      if (error) {
+        return res.status(400).json({ error: 'Could not add staff. Run supabase_upgrade_v5.sql first.' });
+      }
+      await logAdminActivity(sb, {
+        actor,
+        actionType: 'add_staff',
+        targetId: email,
+        oldValues: null,
+        newValues: { email, name, role: 'staff', active: true },
+        summary: `Added staff access for ${email}`,
+      });
+      return res.status(200).json({ staff: data });
+    }
+
+    if (action === 'remove_staff') {
+      const email = String(body.email || '').trim().toLowerCase().slice(0, 120);
+      if (!email) return res.status(400).json({ error: 'Missing staff email.' });
+
+      await sb
+        .from('staff_members')
+        .update({ active: false, updated_at: new Date().toISOString() })
+        .eq('email', email);
+
+      await bumpSessionControl(sb, email);
+
+      await createOwnerAlert(sb, {
+        alertType: 'staff_removed',
+        severity: 'medium',
+        title: `Staff access removed: ${email}`,
+        detail: `Removed and logged out immediately by ${actor.email}.`,
+        actorEmail: actor.email,
+        oldValue: 'active',
+        newValue: 'removed',
+      });
+
+      await logAdminActivity(sb, {
+        actor,
+        actionType: 'remove_staff',
+        targetId: email,
+        oldValues: { active: true, role: 'staff' },
+        newValues: { active: false, sessionRevoked: true },
+        summary: `Removed staff & revoked active sessions for ${email}`,
+      });
+      return res.status(200).json({ removedEmail: email });
+    }
+
+    if (action === 'revoke_sessions') {
+      const email = String(body.email || actor.email || '').trim().toLowerCase().slice(0, 120);
+      if (!email) return res.status(400).json({ error: 'Missing account email to revoke.' });
+
+      const result = await bumpSessionControl(sb, email);
+      if (result?.error) {
+        return res.status(400).json({ error: 'Could not revoke sessions. Run supabase_upgrade_v5.sql.' });
+      }
+
+      await createOwnerAlert(sb, {
+        alertType: 'session_revoked',
+        severity: 'high',
+        title: `All signed-in phones logged out for ${email}`,
+        detail: `Triggered by ${actor.email}. Any lost phone must sign in again with Google.`,
+        actorEmail: actor.email,
+        newValue: `v${result.tokenVersion}`,
+      });
+
+      await logAdminActivity(sb, {
+        actor,
+        actionType: 'revoke_sessions',
+        targetId: email,
+        oldValues: { tokenVersion: (result.tokenVersion || 2) - 1 },
+        newValues: { tokenVersion: result.tokenVersion, revokedBefore: result.revokedBefore },
+        summary: `Logged out all devices (lost phone) for ${email}`,
+      });
+      return res.status(200).json({ ok: true, email, tokenVersion: result.tokenVersion });
+    }
+
+    if (action === 'acknowledge_alert') {
+      const alertId = Number(body.alertId);
+      if (!Number.isInteger(alertId)) return res.status(400).json({ error: 'Missing alert ID.' });
+      await sb.from('owner_alerts').update({ acknowledged: true }).eq('id', alertId);
+      return res.status(200).json({ ok: true });
     }
 
     if (action === 'sign_table_qr') {
@@ -476,84 +1066,14 @@ export default async function handler(req, res) {
           error: 'Could not add item. Run supabase_upgrade_v2.sql in Supabase first.',
         });
       }
-      await logOwnerActivity(sb, owner.email, 'create_menu_item', `Added dish "${name}" (₹${price})`);
-      return res.status(200).json({ item: data });
-    }
-
-    if (action === 'update_menu_item') {
-      const itemId = String(body.itemId || '').slice(0, 80);
-      if (!itemId) {
-        return res.status(400).json({ error: 'Missing menu item ID.' });
-      }
-      const patch = { updated_at: new Date().toISOString() };
-      if (body.name !== undefined) {
-        const cleanName = String(body.name || '').trim().slice(0, 80);
-        if (cleanName.length < 2) {
-          return res.status(400).json({ error: 'Dish name must be at least 2 characters.' });
-        }
-        patch.name = cleanName;
-      }
-      if (body.category !== undefined) {
-        const cat = String(body.category || '').trim().slice(0, 50);
-        if (cat) {
-          patch.category = cat;
-          patch.group_name = cat;
-        }
-      }
-      if (body.description !== undefined) {
-        patch.description = String(body.description || '').trim().slice(0, 220);
-      }
-      if (body.badge !== undefined) {
-        patch.badge = String(body.badge || '').trim().slice(0, 30);
-      }
-      if (body.imageUrl !== undefined) {
-        patch.image_url = String(body.imageUrl || '').trim().slice(0, 500);
-      }
-      if (typeof body.veg === 'boolean') patch.veg = body.veg;
-      if (typeof body.egglessOption === 'boolean') patch.eggless_option = body.egglessOption;
-      if (typeof body.inStock === 'boolean') patch.in_stock = body.inStock;
-      if (typeof body.bestseller === 'boolean') patch.bestseller = body.bestseller;
-      if (typeof body.isFeatured === 'boolean') patch.is_featured = body.isFeatured;
-      if (typeof body.isHidden === 'boolean') patch.is_hidden = body.isHidden;
-      if (body.price !== undefined) {
-        const p = Number(body.price);
-        if (!Number.isInteger(p) || p < 10 || p > 25000) {
-          return res.status(400).json({ error: 'Price must be an integer between ₹10 and ₹25,000.' });
-        }
-        patch.price = p;
-      }
-
-      // Ensure seeded items exist in DB if someone edits before first auto-seed
-      if (CANONICAL_CATALOG.has(itemId)) {
-        await getLiveMenuMap(sb);
-      }
-
-      let { data, error } = await sb
-        .from('menu_items')
-        .update(patch)
-        .eq('id', itemId)
-        .select()
-        .single();
-
-      if (error) {
-        const legacyPatch = {};
-        if ('price' in patch) legacyPatch.price = patch.price;
-        if ('in_stock' in patch) legacyPatch.in_stock = patch.in_stock;
-        if ('bestseller' in patch) legacyPatch.bestseller = patch.bestseller;
-        if ('name' in patch) legacyPatch.name = patch.name;
-        if (Object.keys(legacyPatch).length > 0) {
-          legacyPatch.updated_at = patch.updated_at;
-          ({ data, error } = await sb
-            .from('menu_items')
-            .update(legacyPatch)
-            .eq('id', itemId)
-            .select()
-            .single());
-        }
-      }
-
-      if (error) return res.status(400).json({ error: 'Menu item update failed.' });
-      await logOwnerActivity(sb, owner.email, 'update_menu_item', `Updated "${data.name || itemId}"`);
+      await logAdminActivity(sb, {
+        actor,
+        actionType: 'create_menu_item',
+        targetId: itemId,
+        oldValues: null,
+        newValues: { name, category, price },
+        summary: `Added dish "${name}" (₹${price})`,
+      });
       return res.status(200).json({ item: data });
     }
 
@@ -563,6 +1083,7 @@ export default async function handler(req, res) {
       if (CANONICAL_CATALOG.has(itemId)) {
         await getLiveMenuMap(sb);
       }
+      const { data: beforeItem } = await sb.from('menu_items').select('name').eq('id', itemId).maybeSingle();
       const { error } = await sb
         .from('menu_items')
         .update({
@@ -577,29 +1098,15 @@ export default async function handler(req, res) {
           error: 'Could not delete item. Run supabase_upgrade_v2.sql in Supabase first.',
         });
       }
-      await logOwnerActivity(sb, owner.email, 'delete_menu_item', `Deleted menu item ${itemId}`);
+      await logAdminActivity(sb, {
+        actor,
+        actionType: 'delete_menu_item',
+        targetId: itemId,
+        oldValues: { name: beforeItem?.name || itemId, is_deleted: false },
+        newValues: { is_deleted: true },
+        summary: `Deleted menu item ${beforeItem?.name || itemId}`,
+      });
       return res.status(200).json({ deletedId: itemId });
-    }
-
-    if (action === 'bulk_update_menu') {
-      const rawIds = Array.isArray(body.itemIds) ? body.itemIds : [];
-      const itemIds = rawIds.map((x) => String(x || '').slice(0, 80)).filter(Boolean).slice(0, 100);
-      if (itemIds.length === 0) {
-        return res.status(400).json({ error: 'Select at least 1 menu item first.' });
-      }
-      const p = body.patch || {};
-      const patch = { updated_at: new Date().toISOString() };
-      if (typeof p.inStock === 'boolean') patch.in_stock = p.inStock;
-      if (typeof p.isHidden === 'boolean') patch.is_hidden = p.isHidden;
-      if (typeof p.bestseller === 'boolean') patch.bestseller = p.bestseller;
-      if (Object.keys(patch).length <= 1) {
-        return res.status(400).json({ error: 'No bulk changes specified.' });
-      }
-      await getLiveMenuMap(sb);
-      const { error } = await sb.from('menu_items').update(patch).in('id', itemIds);
-      if (error) return res.status(400).json({ error: 'Bulk menu update failed.' });
-      await logOwnerActivity(sb, owner.email, 'bulk_update_menu', `Bulk updated ${itemIds.length} menu items`);
-      return res.status(200).json({ updatedCount: itemIds.length });
     }
 
     if (action === 'save_offer') {
@@ -642,7 +1149,14 @@ export default async function handler(req, res) {
           error: 'Could not save offer. Run supabase_upgrade_v2.sql in Supabase first.',
         });
       }
-      await logOwnerActivity(sb, owner.email, 'save_offer', `Saved ${kind}: "${title}"`);
+      await logAdminActivity(sb, {
+        actor,
+        actionType: 'save_offer',
+        targetId: offerId,
+        oldValues: null,
+        newValues: { kind, title, price, active: row.active },
+        summary: `Saved ${kind}: "${title}"`,
+      });
       return res.status(200).json({ offer: data });
     }
 
@@ -651,12 +1165,20 @@ export default async function handler(req, res) {
       if (!offerId) return res.status(400).json({ error: 'Missing offer ID.' });
       const { error } = await sb.from('offers').delete().eq('id', offerId);
       if (error) return res.status(400).json({ error: 'Could not delete offer.' });
-      await logOwnerActivity(sb, owner.email, 'delete_offer', `Deleted offer ${offerId}`);
+      await logAdminActivity(sb, {
+        actor,
+        actionType: 'delete_offer',
+        targetId: offerId,
+        oldValues: { offerId },
+        newValues: { deleted: true },
+        summary: `Deleted offer ${offerId}`,
+      });
       return res.status(200).json({ deletedId: offerId });
     }
 
     if (action === 'update_customer') {
       const sub = String(body.sub || '').slice(0, 120);
+      const { data: beforeCust } = await sb.from('customers').select('*').eq('sub', sub).maybeSingle();
       const patch = {};
       if (typeof body.isBlocked === 'boolean') patch.is_blocked = body.isBlocked;
       if (body.blockReason !== undefined) {
@@ -672,12 +1194,14 @@ export default async function handler(req, res) {
         .select()
         .single();
       if (error) return res.status(400).json({ error: 'Customer update failed.' });
-      await logOwnerActivity(
-        sb,
-        owner.email,
-        'update_customer',
-        `Updated customer ${data.name || sub}`
-      );
+      await logAdminActivity(sb, {
+        actor,
+        actionType: 'update_customer',
+        targetId: sub,
+        oldValues: { is_blocked: beforeCust?.is_blocked, owner_note: beforeCust?.owner_note },
+        newValues: patch,
+        summary: `Updated customer ${data.name || sub}`,
+      });
       return res.status(200).json({ customer: data });
     }
 
@@ -707,18 +1231,23 @@ export default async function handler(req, res) {
         });
       }
       if (error) return res.status(400).json({ error: 'Feedback update failed.' });
-      await logOwnerActivity(
-        sb,
-        owner.email,
-        'resolve_feedback',
-        `Updated feedback ${feedbackId.slice(0, 8)}`
-      );
+      await logAdminActivity(sb, {
+        actor,
+        actionType: 'resolve_feedback',
+        targetId: feedbackId,
+        oldValues: null,
+        newValues: patch,
+        summary: `Updated feedback ${feedbackId.slice(0, 8)}`,
+      });
       return res.status(200).json({ feedback: data });
     }
 
     if (action === 'update_settings') {
       const currentSettings = await getStoreSettings(sb);
       const patch = { updated_at: new Date().toISOString() };
+      const oldDiff = {};
+      const newDiff = {};
+
       if (['auto', 'open', 'closed'].includes(body.manualOpenOverride)) {
         patch.manual_open_override = body.manualOpenOverride;
       }
@@ -759,13 +1288,25 @@ export default async function handler(req, res) {
         patch.shop_lat = lat;
         patch.shop_lng = lng;
       }
+
+      let upiIdChanged = false;
       if (body.upiId !== undefined) {
         const cleanUpi = String(body.upiId || '').trim().slice(0, 80);
         if (cleanUpi && !/^[a-zA-Z0-9._-]{2,}@[a-zA-Z0-9]{2,}$/.test(cleanUpi)) {
           return res.status(400).json({ error: 'Invalid UPI ID format (expected e.g. name@ybl).' });
         }
+        if (cleanUpi !== String(currentSettings.upi_id || '').trim()) {
+          // Changing UPI ID requires a fresh Owner sign-in within 5 minutes
+          const freshOwner = await requireAdminActor(req, res, {
+            ownerOnly: true,
+            freshWithinSec: 300,
+          });
+          if (!freshOwner) return;
+          upiIdChanged = true;
+        }
         patch.upi_id = cleanUpi;
       }
+
       if (body.upiName !== undefined) {
         patch.upi_name = String(body.upiName || '').trim().slice(0, 60);
       }
@@ -834,6 +1375,14 @@ export default async function handler(req, res) {
         patch.phone_display = pd;
       }
 
+      for (const k of Object.keys(patch)) {
+        if (k === 'updated_at') continue;
+        if (String(currentSettings[k] ?? '') !== String(patch[k] ?? '')) {
+          oldDiff[k] = currentSettings[k] ?? null;
+          newDiff[k] = patch[k];
+        }
+      }
+
       const { data, error } = await sb
         .from('bakery_settings')
         .update(patch)
@@ -845,14 +1394,37 @@ export default async function handler(req, res) {
           error: 'Settings update failed. Make sure you ran the latest supabase_upgrade_v2.sql in Supabase.',
         });
       }
-      const changeSummary = patch.manual_open_override
-        ? `Shop switch set to ${patch.manual_open_override}`
-        : patch.delivery_enabled !== undefined
-          ? `Delivery ${patch.delivery_enabled ? 'ON' : 'PAUSED'}`
-          : patch.whatsapp_number
-            ? `Updated store & contact settings (WA: ${patch.whatsapp_number})`
-            : 'Updated store settings';
-      await logOwnerActivity(sb, owner.email, 'update_settings', changeSummary);
+
+      if (upiIdChanged) {
+        await createOwnerAlert(sb, {
+          alertType: 'upi_id_changed',
+          severity: 'critical',
+          title: `Shop UPI ID changed to ${patch.upi_id || '(cleared)'}`,
+          detail: `Updated by ${actor.email} after fresh Google verification.`,
+          actorEmail: actor.email,
+          oldValue: String(currentSettings.upi_id || ''),
+          newValue: String(patch.upi_id || ''),
+        });
+      }
+
+      const changeSummary = upiIdChanged
+        ? `UPI ID changed: ${currentSettings.upi_id || '(none)'} → ${patch.upi_id || '(none)'}`
+        : patch.manual_open_override
+          ? `Shop switch set to ${patch.manual_open_override}`
+          : patch.delivery_enabled !== undefined
+            ? `Delivery ${patch.delivery_enabled ? 'ON' : 'PAUSED'}`
+            : patch.whatsapp_number
+              ? `Updated store & contact settings (WA: ${patch.whatsapp_number})`
+              : 'Updated store settings';
+
+      await logAdminActivity(sb, {
+        actor,
+        actionType: 'update_settings',
+        targetId: 'bakery_settings',
+        oldValues: oldDiff,
+        newValues: newDiff,
+        summary: changeSummary,
+      });
       return res.status(200).json({ settings: data });
     }
 

@@ -62,7 +62,7 @@ async function compressImageFile(file) {
   });
 }
 
-export default function AdminMenuTab({ menuItems = [], savingKey, onRunAction }) {
+export default function AdminMenuTab({ menuItems = [], isOwner = true, savingKey, onRunAction }) {
   const prefersReduced = useReducedMotion();
   const [query, setQuery] = useState('');
   const [filterMode, setFilterMode] = useState('All'); // 'All' | 'Sold Out' | 'Hidden' | 'Popular' | category
@@ -282,14 +282,16 @@ export default function AdminMenuTab({ menuItems = [], savingKey, onRunAction })
             />
           </div>
 
-          <button
-            type="button"
-            onClick={openAddModal}
-            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#F2B400] px-4 text-xs font-extrabold text-[#17120F] shadow-sm hover:brightness-105"
-          >
-            <Plus className="h-4 w-4" />
-            <span>Add Dish</span>
-          </button>
+          {isOwner && (
+            <button
+              type="button"
+              onClick={openAddModal}
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#F2B400] px-4 text-xs font-extrabold text-[#17120F] shadow-sm hover:brightness-105"
+            >
+              <Plus className="h-4 w-4" />
+              <span>Add Dish</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -359,22 +361,26 @@ export default function AdminMenuTab({ menuItems = [], savingKey, onRunAction })
               >
                 Sold Out
               </button>
-              <button
-                type="button"
-                disabled={selectedIds.length === 0 || savingKey === 'bulk_menu'}
-                onClick={() => runBulk({ isHidden: true }, 'Hidden from customers')}
-                className="min-h-[36px] rounded-full bg-white/15 px-3 text-[11px] font-bold text-white disabled:opacity-40"
-              >
-                Hide
-              </button>
-              <button
-                type="button"
-                disabled={selectedIds.length === 0 || savingKey === 'bulk_menu'}
-                onClick={() => runBulk({ isHidden: false }, 'Visible to customers')}
-                className="min-h-[36px] rounded-full bg-white/15 px-3 text-[11px] font-bold text-white disabled:opacity-40"
-              >
-                Show
-              </button>
+              {isOwner && (
+                <>
+                  <button
+                    type="button"
+                    disabled={selectedIds.length === 0 || savingKey === 'bulk_menu'}
+                    onClick={() => runBulk({ isHidden: true }, 'Hidden from customers')}
+                    className="min-h-[36px] rounded-full bg-white/15 px-3 text-[11px] font-bold text-white disabled:opacity-40"
+                  >
+                    Hide
+                  </button>
+                  <button
+                    type="button"
+                    disabled={selectedIds.length === 0 || savingKey === 'bulk_menu'}
+                    onClick={() => runBulk({ isHidden: false }, 'Visible to customers')}
+                    className="min-h-[36px] rounded-full bg-white/15 px-3 text-[11px] font-bold text-white disabled:opacity-40"
+                  >
+                    Show
+                  </button>
+                </>
+              )}
             </div>
           </motion.div>
         )}
@@ -446,37 +452,94 @@ export default function AdminMenuTab({ menuItems = [], savingKey, onRunAction })
                     </div>
                     <p className="text-[11px] font-semibold text-[#665B54]">{item.category}</p>
                     <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                      <label className="inline-flex items-center gap-1 rounded-lg bg-[#F6F2EB] px-2 py-1 text-xs font-extrabold">
-                        <span>₹</span>
-                        <input
-                          type="number"
-                          defaultValue={item.price}
-                          key={`${item.id}-${item.price}`}
-                          min={10}
-                          max={25000}
-                          aria-label={`Price for ${item.name}`}
-                          onBlur={(e) => {
-                            const next = Math.round(Number(e.target.value));
-                            if (Number.isInteger(next) && next >= 10 && next !== item.price) {
-                              onRunAction(
-                                { action: 'update_menu_item', itemId: item.id, price: next },
-                                `Updated ${item.name} to ₹${next}`,
-                                {
-                                  label: `Revert ₹${item.price}`,
-                                  payload: {
-                                    action: 'update_menu_item',
-                                    itemId: item.id,
-                                    price: item.price,
+                      {isOwner ? (
+                        <label className="inline-flex items-center gap-1 rounded-lg bg-[#F6F2EB] px-2 py-1 text-xs font-extrabold">
+                          <span>₹</span>
+                          <input
+                            type="number"
+                            defaultValue={item.price}
+                            key={`${item.id}-${item.price}`}
+                            min={10}
+                            max={25000}
+                            aria-label={`Price for ${item.name}`}
+                            onBlur={(e) => {
+                              const next = Math.round(Number(e.target.value));
+                              if (Number.isInteger(next) && next >= 10 && next !== item.price) {
+                                onRunAction(
+                                  { action: 'update_menu_item', itemId: item.id, price: next },
+                                  `Updated ${item.name} to ₹${next}`,
+                                  {
+                                    label: `Revert ₹${item.price}`,
+                                    payload: {
+                                      action: 'update_menu_item',
+                                      itemId: item.id,
+                                      price: item.price,
+                                    },
+                                    successMsg: `Reverted ${item.name} to ₹${item.price}`,
                                   },
-                                  successMsg: `Reverted ${item.name} to ₹${item.price}`,
+                                  item.id
+                                );
+                              }
+                            }}
+                            className="w-16 bg-transparent text-xs font-extrabold text-[#17120F] focus:outline-none"
+                          />
+                        </label>
+                      ) : (
+                        <span className="inline-flex items-center rounded-lg bg-[#F6F2EB] px-2.5 py-1 text-xs font-extrabold text-[#17120F]">
+                          ₹{item.price}
+                        </span>
+                      )}
+
+                      {isOwner && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() =>
+                            onRunAction(
+                              {
+                                action: 'update_menu_item',
+                                itemId: item.id,
+                                bestseller: !item.bestseller,
+                              },
+                              `${item.name} ${!item.bestseller ? 'starred' : 'unstarred'}`,
+                              {
+                                label: 'Undo',
+                                payload: {
+                                  action: 'update_menu_item',
+                                  itemId: item.id,
+                                  bestseller: item.bestseller,
                                 },
-                                item.id
-                              );
-                            }
-                          }}
-                          className="w-16 bg-transparent text-xs font-extrabold text-[#17120F] focus:outline-none"
-                        />
-                      </label>
+                              },
+                              item.id
+                            )
+                          }
+                          className={`inline-flex min-h-[30px] items-center gap-1 rounded-full px-2.5 text-[11px] font-extrabold ${
+                            item.bestseller
+                              ? 'bg-[#F2B400] text-[#17120F]'
+                              : 'bg-[#F6F2EB] text-[#665B54]'
+                          }`}
+                        >
+                          <Star className="h-3 w-3" />
+                          <span>{item.bestseller ? 'Popular' : 'Star'}</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Bottom Action Row */}
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-black/8 pt-2.5">
+                  {isOwner ? (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => openEditModal(item)}
+                        className="inline-flex min-h-[36px] items-center gap-1 rounded-full bg-[#F6F2EB] px-3 text-xs font-bold text-[#17120F] hover:bg-[#EBE4D8]"
+                      >
+                        <Edit3 className="h-3.5 w-3.5 text-[#A05D29]" />
+                        <span>Edit</span>
+                      </button>
 
                       <button
                         type="button"
@@ -486,58 +549,10 @@ export default function AdminMenuTab({ menuItems = [], savingKey, onRunAction })
                             {
                               action: 'update_menu_item',
                               itemId: item.id,
-                              bestseller: !item.bestseller,
+                              isHidden: !item.is_hidden,
                             },
-                            `${item.name} ${!item.bestseller ? 'starred' : 'unstarred'}`,
+                            item.is_hidden ? `Shown ${item.name}` : `Hidden ${item.name}`,
                             {
-                              label: 'Undo',
-                              payload: {
-                                action: 'update_menu_item',
-                                itemId: item.id,
-                                bestseller: item.bestseller,
-                              },
-                            },
-                            item.id
-                          )
-                        }
-                        className={`inline-flex min-h-[30px] items-center gap-1 rounded-full px-2.5 text-[11px] font-extrabold ${
-                          item.bestseller
-                            ? 'bg-[#F2B400] text-[#17120F]'
-                            : 'bg-[#F6F2EB] text-[#665B54]'
-                        }`}
-                      >
-                        <Star className="h-3 w-3" />
-                        <span>{item.bestseller ? 'Popular' : 'Star'}</span>
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Bottom Action Row */}
-                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-black/8 pt-2.5">
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => openEditModal(item)}
-                      className="inline-flex min-h-[36px] items-center gap-1 rounded-full bg-[#F6F2EB] px-3 text-xs font-bold text-[#17120F] hover:bg-[#EBE4D8]"
-                    >
-                      <Edit3 className="h-3.5 w-3.5 text-[#A05D29]" />
-                      <span>Edit</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() =>
-                        onRunAction(
-                          {
-                            action: 'update_menu_item',
-                            itemId: item.id,
-                            isHidden: !item.is_hidden,
-                          },
-                          item.is_hidden ? `Shown ${item.name}` : `Hidden ${item.name}`,
-                          {
                             label: 'Undo',
                             payload: {
                               action: 'update_menu_item',
@@ -564,6 +579,9 @@ export default function AdminMenuTab({ menuItems = [], savingKey, onRunAction })
                       )}
                     </button>
                   </div>
+                  ) : (
+                    <span className="text-[11px] font-bold text-[#665B54]">Stock Toggle Only</span>
+                  )}
 
                   <button
                     type="button"
@@ -600,9 +618,9 @@ export default function AdminMenuTab({ menuItems = [], savingKey, onRunAction })
         </div>
       )}
 
-      {/* Add / Edit Dish Modal */}
+      {/* Add / Edit Dish Modal (Owner Only) */}
       <AnimatePresence>
-        {editorState && (
+        {isOwner && editorState && (
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}

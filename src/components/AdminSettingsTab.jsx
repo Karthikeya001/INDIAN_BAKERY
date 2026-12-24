@@ -139,6 +139,8 @@ export default function AdminSettingsTab({
   setSettingsForm,
   savedSettings = {},
   orders = [],
+  staffMembers = [],
+  ownerEmail = '',
   savingKey,
   onRunAction,
   onError,
@@ -146,6 +148,8 @@ export default function AdminSettingsTab({
   const prefersReduced = useReducedMotion();
   const [confirmStep, setConfirmStep] = useState(0); // 0 = closed, 1 = first check, 2 = final check
   const [noChangesHint, setNoChangesHint] = useState(false);
+  const [staffEmail, setStaffEmail] = useState('');
+  const [staffName, setStaffName] = useState('');
 
   const codNum = Number(settingsForm?.codRadiusKm);
   const prepayNum = Number(settingsForm?.prepayRadiusKm);
@@ -689,6 +693,132 @@ export default function AdminSettingsTab({
           </button>
         </div>
       </form>
+
+      {/* 6. Owner-Only Staff Access & Lost-Phone Device Revocation */}
+      <section className="rounded-[24px] bg-white p-4 soft-card-shadow sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <p className="text-[11px] font-extrabold tracking-wider text-[#A05D29] uppercase">
+              Team &amp; Lost-Phone Security (Owner Only)
+            </p>
+            <h3 className="font-display text-lg uppercase text-[#17120F]">
+              6. Counter Staff &amp; Instant Device Logout
+            </h3>
+          </div>
+          {ownerEmail && (
+            <button
+              type="button"
+              disabled={savingKey === 'revoke_sessions'}
+              onClick={() =>
+                onRunAction(
+                  { action: 'revoke_sessions', email: ownerEmail },
+                  `Logged out all signed-in devices for ${ownerEmail}`,
+                  null,
+                  'revoke_sessions'
+                )
+              }
+              className="min-h-[38px] rounded-full bg-red-600 px-4 text-xs font-extrabold text-white hover:bg-red-700 disabled:opacity-50"
+            >
+              Lost Owner Phone? Log Out All Devices
+            </button>
+          )}
+        </div>
+
+        <p className="mt-2 text-xs text-[#665B54]">
+          Staff can view orders, update order steps, record cash/UPI payment, and mark items sold
+          out. Staff cannot edit prices, UPI ID, settings, offers, or roles.
+        </p>
+
+        <div className="mt-3 flex flex-wrap gap-2">
+          <input
+            type="email"
+            placeholder="Staff Google Gmail (e.g. ravi@gmail.com)"
+            value={staffEmail}
+            onChange={(e) => setStaffEmail(e.target.value)}
+            className="min-h-[42px] flex-1 rounded-[14px] bg-[#F6F2EB] px-3.5 text-xs font-bold text-[#17120F]"
+          />
+          <input
+            type="text"
+            placeholder="Name (optional)"
+            value={staffName}
+            onChange={(e) => setStaffName(e.target.value)}
+            className="min-h-[42px] w-40 rounded-[14px] bg-[#F6F2EB] px-3.5 text-xs font-bold text-[#17120F]"
+          />
+          <button
+            type="button"
+            disabled={!staffEmail.trim() || savingKey === 'add_staff'}
+            onClick={async () => {
+              const ok = await onRunAction(
+                { action: 'add_staff', email: staffEmail.trim(), name: staffName.trim() },
+                `Added staff: ${staffEmail.trim()}`,
+                null,
+                'add_staff'
+              );
+              if (ok) {
+                setStaffEmail('');
+                setStaffName('');
+              }
+            }}
+            className="min-h-[42px] rounded-full bg-[#17120F] px-5 text-xs font-extrabold text-[#F2B400] disabled:opacity-45"
+          >
+            Add Staff
+          </button>
+        </div>
+
+        <div className="mt-4 space-y-2">
+          {staffMembers.filter((s) => s.active).length === 0 ? (
+            <p className="rounded-[14px] bg-[#F6F2EB] px-3.5 py-2.5 text-xs text-[#665B54]">
+              No active staff accounts added yet.
+            </p>
+          ) : (
+            staffMembers
+              .filter((s) => s.active)
+              .map((st) => (
+                <div
+                  key={st.email}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-[16px] bg-[#F6F2EB] px-3.5 py-2.5 text-xs"
+                >
+                  <div>
+                    <p className="font-extrabold text-[#17120F]">
+                      {st.name || 'Counter Staff'} · <span className="text-[#A05D29]">{st.email}</span>
+                    </p>
+                    <p className="text-[11px] text-[#665B54]">Role: Staff (Orders &amp; Stock only)</p>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onRunAction(
+                          { action: 'revoke_sessions', email: st.email },
+                          `Logged out lost phone for ${st.email}`,
+                          null,
+                          st.email
+                        )
+                      }
+                      className="min-h-[34px] rounded-full bg-white px-3 text-[11px] font-bold text-[#17120F] ring-1 ring-black/15"
+                    >
+                      Log Out Phone
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onRunAction(
+                          { action: 'remove_staff', email: st.email },
+                          `Removed staff & revoked ${st.email}`,
+                          null,
+                          st.email
+                        )
+                      }
+                      className="min-h-[34px] rounded-full bg-red-600 px-3 text-[11px] font-extrabold text-white"
+                    >
+                      Remove Immediately
+                    </button>
+                  </div>
+                </div>
+              ))
+          )}
+        </div>
+      </section>
 
       {/* Two-Step Double Confirmation Modal */}
       <AnimatePresence>

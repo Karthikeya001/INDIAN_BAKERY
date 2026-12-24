@@ -19,13 +19,15 @@ function base64UrlDecode(input) {
   return Buffer.from(input, 'base64url').toString('utf8');
 }
 
-export function signSession(payload) {
+export function signSession(payload, opts = {}) {
   const secret = getSecret();
   const nowSec = Math.floor(Date.now() / 1000);
+  const iat = Number.isFinite(Number(opts.iat)) ? Math.floor(Number(opts.iat)) : nowSec;
   const fullPayload = {
+    tokenVersion: 1,
     ...payload,
-    iat: nowSec,
-    exp: nowSec + SESSION_MAX_AGE_SEC,
+    iat,
+    exp: iat + SESSION_MAX_AGE_SEC,
   };
   const body = base64UrlEncode(JSON.stringify(fullPayload));
   const sig = crypto.createHmac('sha256', secret).update(body).digest('base64url');

@@ -1,5 +1,10 @@
 import { createClient } from '@supabase/supabase-js';
-import { parseCookies, SESSION_COOKIE_NAME, verifySession } from './_session.js';
+import {
+  buildClearSessionCookie,
+  parseCookies,
+  SESSION_COOKIE_NAME,
+  verifySession,
+} from './_session.js';
 
 let cachedClient = null;
 let cachedKey = '';
@@ -49,22 +54,108 @@ export function getSessionFromRequest(req) {
   const session = verifySession(token);
   if (!session) return null;
 
-  return { ...session, isOwner: isOwnerEmail(session.email) };
+  return {
+    ...session,
+    email: String(session.email || '').trim().toLowerCase(),
+    tokenVersion: Number(session.tokenVersion || 1),
+    isOwner: isOwnerEmail(session.email),
+  };
+}
+
+export async function getSessionControl(sb, email) {
+  if (!sb || !email) return { tokenVersion: 1, revokedBeforeMs: 0 };
+  try {
+    const { data, error } = await sb
+      .from('auth_session_controls')
+      .select('token_version, revoked_before')
+      .eq('email', String(email).trim().toLowerCase())
+      .maybeSingle();
+    if (error || !data) return { tokenVersion: 1, revokedBeforeMs: 0 };
+    return {
+      tokenVersion: Number(data.token_version || 1),
+      revokedBeforeMs: data.revoked_before ? new Date(data.revoked_before).getTime() : 0,
+    };
+  } catch {
+    return { tokenVersion: 1, revokedBeforeMs: 0 };
+  }
+}
+
+export async function bumpSessionControl(sb, email) {
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  if (!sb || !cleanEmail) return null;
+  const current = await getSessionControl(sb, cleanEmail);
+  const nextVersion = current.tokenVersion + 1;
+  const nowIso = new Date().toISOString();
+  const { error } = await sb.from('auth_session_controls').upsert(
+    {
+      email: cleanEmail,
+      token_version: nextVersion,
+      revoked_before: nowIso,
+      updated_at: nowIso,
+    },
+    { onConflict: 'email' }
+  );
+  return { email: cleanEmail, tokenVersion: nextVersion, revokedBefore: nowIso, error };
+}
+
+export async function resolveServerSessionActor(req, sb = getSupabase()) {
+  const session = getSessionFromRequest(req);
+  if (!session) return null;
+
+  if (sb) {
+    const ctrl = await getSessionControl(sb, session.email);
+    const issuedMs = (session.iat || 0) * 1000;
+    if (
+      session.tokenVersion !== ctrl.tokenVersion ||
+      (ctrl.revokedBeforeMs > 0 && issuedMs <= ctrl.revokedBeforeMs)
+    ) {
+      return { ...session, revoked: true, role: 'customer', isOwner: false, isStaff: false };
+    }
+  }
+
+  if (isOwnerEmail(session.email)) {
+    return { ...session, revoked: false, role: 'owner', isOwner: true, isStaff: false };
+  }
+
+  if (sb) {
+    try {
+      const { data: staffRow } = await sb
+        .from('staff_members')
+        .select('email, role, active')
+        .eq('email', session.email)
+        .maybeSingle();
+
+      if (staffRow?.active) {
+        return { ...session, revoked: false, role: 'staff', isOwner: false, isStaff: true };
+      }
+    } catch {
+      // Ignore if staff_members table hasn't been created yet
+    }
+  }
+
+  return { ...session, revoked: false, role: 'customer', isOwner: false, isStaff: false };
 }
 
 export async function requireAuthenticatedCustomer(req, res) {
-  const user = getSessionFromRequest(req);
-  if (!user) {
-    res.status(401).json({ error: 'Please sign in with Google first.' });
+  const sb = getSupabase();
+  const actor = await resolveServerSessionActor(req, sb);
+  if (!actor || actor.revoked) {
+    if (actor?.revoked) {
+      res.setHeader('Set-Cookie', buildClearSessionCookie());
+    }
+    res.status(401).json({
+      error: actor?.revoked
+        ? 'Your session was signed out or revoked. Please sign in with Google again.'
+        : 'Please sign in with Google first.',
+    });
     return null;
   }
 
-  const sb = getSupabase();
-  if (sb) {
+  if (sb && actor.role !== 'owner') {
     const { data: existing } = await sb
       .from('customers')
       .select('sub, is_blocked, block_reason')
-      .eq('sub', user.sub)
+      .eq('sub', actor.sub)
       .maybeSingle();
 
     if (existing?.is_blocked) {
@@ -76,7 +167,50 @@ export async function requireAuthenticatedCustomer(req, res) {
       return null;
     }
   }
-  return user;
+  return actor;
+}
+
+export async function requireAdminActor(req, res, { ownerOnly = false, freshWithinSec = 0 } = {}) {
+  const sb = getSupabase();
+  const actor = await resolveServerSessionActor(req, sb);
+  if (!actor || actor.revoked) {
+    if (actor?.revoked) {
+      res.setHeader('Set-Cookie', buildClearSessionCookie());
+    }
+    res.status(401).json({
+      error: actor?.revoked
+        ? 'Your session was signed out or revoked. Please sign in again.'
+        : 'Owner or counter staff sign-in required.',
+    });
+    return null;
+  }
+
+  if (actor.role !== 'owner' && actor.role !== 'staff') {
+    res.status(403).json({
+      error: 'Forbidden: Only the verified Owner or authorized Staff can access Admin.',
+    });
+    return null;
+  }
+
+  if (ownerOnly && actor.role !== 'owner') {
+    res.status(403).json({
+      error: 'Forbidden: Only the bakery Owner can perform this action.',
+    });
+    return null;
+  }
+
+  if (freshWithinSec > 0) {
+    const ageSec = Math.floor(Date.now() / 1000) - Number(actor.iat || 0);
+    if (ageSec > freshWithinSec || ageSec < -60) {
+      res.status(401).json({
+        error: 'Fresh Google sign-in required (within 5 minutes) for this security-sensitive action.',
+        requiresFreshAuth: true,
+      });
+      return null;
+    }
+  }
+
+  return actor;
 }
 
 export function requireOwner(req, res) {

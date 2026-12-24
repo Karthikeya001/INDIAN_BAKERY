@@ -31,6 +31,8 @@ const PAY_BADGES = {
   pending_upi_verification: { label: 'UTR Unverified · Checking Bank', cls: 'bg-amber-500/20 text-amber-800' },
   unpaid_cod: { label: 'Pay at Counter', cls: 'bg-neutral-500/15 text-[var(--ink)]' },
   rejected: { label: 'UTR Not Matched', cls: 'bg-red-500/20 text-red-700' },
+  refund_due: { label: 'Cancelled · Refund Due', cls: 'bg-amber-600 text-white' },
+  refunded: { label: 'Refund Sent', cls: 'bg-emerald-600 text-white' },
 };
 
 export default function OrderStatusModal({ user, storeSettings, onRequireSignIn, onClose }) {

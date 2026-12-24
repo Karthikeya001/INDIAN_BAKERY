@@ -306,7 +306,7 @@ export default function AdminHomeTab({
             <RollingNumber value={Number(telemetry.todayRevenue || 0)} />
           </p>
           <p className="mt-1 text-[11px] font-semibold text-[#665B54]">
-            Excludes cancelled orders
+            Received money only
           </p>
         </button>
 
@@ -506,23 +506,15 @@ export default function AdminHomeTab({
                         onClick={() =>
                           onRunAction(
                             { action: 'update_order', orderId: ord.id, orderStatus: 'accepted' },
-                            `Accepted ${ord.id}`,
-                            {
-                              label: 'Undo Accept',
-                              payload: {
-                                action: 'update_order',
-                                orderId: ord.id,
-                                orderStatus: 'new',
-                              },
-                              successMsg: `Moved ${ord.id} back to New`,
-                            },
+                            `Confirmed ${ord.id}`,
+                            null,
                             ord.id
                           )
                         }
                         className="inline-flex min-h-[42px] items-center gap-1.5 rounded-full bg-emerald-600 px-4 text-xs font-extrabold text-white"
                       >
                         <Check className="h-4 w-4" />
-                        <span>Accept Order</span>
+                        <span>Confirm Order</span>
                       </button>
                       <a
                         href={`tel:${ord.customer_phone}`}
