@@ -620,14 +620,41 @@ export default function AdminDashboard({
         )}
 
         {err && (
-          <div className="mb-4 flex items-center justify-between gap-3 rounded-[18px] bg-red-600/12 px-4 py-3 text-xs font-bold text-red-800 ring-1 ring-red-600/25">
-            <div className="flex items-center gap-2">
-              <AlertTriangle className="h-4 w-4 shrink-0" />
-              <span>{err}</span>
+          <div className="mb-4 space-y-2.5 rounded-[18px] bg-red-600/12 px-4 py-3 text-xs text-red-900 ring-1 ring-red-600/25">
+            <div className="flex items-center justify-between gap-3 font-bold">
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="h-4 w-4 shrink-0" />
+                <span>{err}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setErr('');
+                  setNeedsFreshAuth(false);
+                }}
+                className="text-red-900 underline"
+              >
+                Dismiss
+              </button>
             </div>
-            <button onClick={() => setErr('')} className="text-red-900 underline">
-              Dismiss
-            </button>
+            {needsFreshAuth && (
+              <div className="flex flex-wrap items-center gap-3 rounded-[14px] bg-white p-3 ring-1 ring-red-200">
+                <span className="font-bold text-[#17120F]">
+                  Your login is over 5 minutes old. Tap Google Sign-In below once to unlock WhatsApp, Phone, UPI &amp; Staff changes:
+                </span>
+                <GoogleOneTap
+                  user={null}
+                  reauthMode={true}
+                  promptEnabled={false}
+                  onAuthChange={(nextUser) => {
+                    onAuthChange(nextUser);
+                    setErr('');
+                    setNeedsFreshAuth(false);
+                    showSaved('Google verified! Now click Save again.');
+                  }}
+                />
+              </div>
+            )}
           </div>
         )}
 

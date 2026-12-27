@@ -86,7 +86,9 @@ export default function AdminQrStudio({
   const [tableCount, setTableCount] = useState(8);
   const [generatingTables, setGeneratingTables] = useState(false);
   const [tableQrCards, setTableQrCards] = useState([]);
+  const [tableStatusMsg, setTableStatusMsg] = useState('');
   const [reviewQrDataUrl, setReviewQrDataUrl] = useState('');
+  const [reviewStatusMsg, setReviewStatusMsg] = useState('');
 
   const origin =
     typeof window !== 'undefined' && window.location?.origin
@@ -156,6 +158,9 @@ export default function AdminQrStudio({
         });
       }
       setTableQrCards(results);
+      setTableStatusMsg(
+        `Generated ${Math.max(0, results.length - 1)} Table QR(s) + 1 Counter QR! Tap "Print Page" or download any "Poster PNG" below.`
+      );
     } catch (err) {
       if (onError) onError(err.message || 'Could not generate signed Table QRs.');
     } finally {
@@ -233,6 +238,12 @@ export default function AdminQrStudio({
           )}
         </div>
 
+        {tableStatusMsg && (
+          <p className="mt-3 rounded-[14px] bg-emerald-50 px-3.5 py-2.5 text-xs font-extrabold text-emerald-900 ring-1 ring-emerald-200">
+            {tableStatusMsg}
+          </p>
+        )}
+
         {tableQrCards.length > 0 && (
           <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
             {tableQrCards.map((card) => (
@@ -264,7 +275,9 @@ export default function AdminQrStudio({
                           : `Scan to browse menu & order right from Table ${card.code}`,
                       footerLine: 'Dine-In · Takeaway · Fresh Counter Bakes',
                     });
-                    downloadPng(poster, `indian-bakery-${card.code.toLowerCase()}-qr.png`);
+                    const fileName = `indian-bakery-${card.code.toLowerCase()}-qr.png`;
+                    downloadPng(poster, fileName);
+                    setTableStatusMsg(`Downloaded ${fileName}! Print and stick it at ${card.label}.`);
                   }}
                   className="mt-2 inline-flex min-h-[34px] w-full items-center justify-center gap-1 rounded-full bg-[#17120F] px-3 text-[11px] font-extrabold text-white"
                 >
@@ -337,6 +350,8 @@ export default function AdminQrStudio({
                     footerLine: 'Scan Camera / Google Lens to Review',
                   });
                   downloadPng(poster, 'indian-bakery-google-review-qr.png');
+                  setReviewStatusMsg('Downloaded indian-bakery-google-review-qr.png! Scroll down and click Review & Save Changes to keep this URL.');
+                  setTimeout(() => setReviewStatusMsg(''), 4500);
                 }}
                 className="inline-flex min-h-[42px] items-center gap-2 rounded-full bg-[#17120F] px-5 text-xs font-extrabold text-[#F2B400] shadow disabled:opacity-45"
               >
@@ -355,6 +370,12 @@ export default function AdminQrStudio({
                 </a>
               )}
             </div>
+
+            {reviewStatusMsg && (
+              <p className="rounded-[14px] bg-emerald-50 px-3.5 py-2 text-xs font-extrabold text-emerald-900 ring-1 ring-emerald-200">
+                {reviewStatusMsg}
+              </p>
+            )}
           </div>
 
           {/* Live Branded Poster Preview */}

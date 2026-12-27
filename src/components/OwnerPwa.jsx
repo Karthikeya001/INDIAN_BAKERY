@@ -483,12 +483,39 @@ export default function OwnerPwa({
         {err && (
           <div
             role="alert"
-            className="mb-4 flex items-center justify-between gap-3 rounded-[18px] bg-red-50 px-4 py-3 text-xs font-extrabold text-red-800 ring-1 ring-red-300"
+            className="mb-4 space-y-2.5 rounded-[18px] bg-red-50 px-4 py-3.5 text-xs text-red-900 ring-1 ring-red-300"
           >
-            <span>{err}</span>
-            <button type="button" onClick={() => setErr('')} className="underline">
-              Dismiss
-            </button>
+            <div className="flex items-center justify-between gap-3">
+              <span className="font-extrabold">{err}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setErr('');
+                  setNeedsFreshAuth(false);
+                }}
+                className="shrink-0 font-extrabold underline"
+              >
+                Dismiss
+              </button>
+            </div>
+            {needsFreshAuth && (
+              <div className="flex flex-wrap items-center gap-3 rounded-[14px] bg-white p-3 ring-1 ring-red-200">
+                <span className="font-bold text-[#17120F]">
+                  Your login is over 5 minutes old. Tap Google Sign-In below once to unlock WhatsApp, Phone &amp; UPI changes (your typed edits are kept!):
+                </span>
+                <GoogleOneTap
+                  user={null}
+                  reauthMode={true}
+                  promptEnabled={false}
+                  onAuthChange={(nextUser) => {
+                    onAuthChange(nextUser);
+                    setErr('');
+                    setNeedsFreshAuth(false);
+                    setSaveNotice('Google account verified! Now tap Save below to push your changes live.');
+                  }}
+                />
+              </div>
+            )}
           </div>
         )}
 
@@ -539,12 +566,14 @@ export default function OwnerPwa({
                   </span>
                   <div>
                     <p className="text-sm font-extrabold">
-                      Shop {shopManualOpen ? 'ON' : 'CLOSED'}
+                      Shop is {shopManualOpen ? 'OPEN' : 'CLOSED'}
                     </p>
                     <p className="text-[11px] text-[#665B54]">
-                      {data.settings?.manual_open_override === 'auto'
-                        ? 'Auto hours (10 AM – 12 AM)'
-                        : `Manual: ${data.settings?.manual_open_override}`}
+                      {shopManualOpen
+                        ? data.settings?.manual_open_override === 'open'
+                          ? 'Forced Open — taking counter orders anytime'
+                          : 'Auto Hours — open 10:00 AM to 12:00 AM'
+                        : 'Paused — customers cannot place new orders'}
                     </p>
                   </div>
                 </div>
@@ -552,10 +581,13 @@ export default function OwnerPwa({
                   type="button"
                   disabled={Boolean(savingId)}
                   onClick={() =>
-                    runAction({
-                      action: 'update_settings',
-                      manualOpenOverride: shopManualOpen ? 'closed' : 'auto',
-                    })
+                    runAction(
+                      {
+                        action: 'update_settings',
+                        manualOpenOverride: shopManualOpen ? 'closed' : 'auto',
+                      },
+                      shopManualOpen ? 'Shop paused for customers now' : 'Shop opened (Auto Hours)'
+                    )
                   }
                   className={`min-h-[44px] rounded-full px-4 text-xs font-extrabold ${
                     shopManualOpen
@@ -563,7 +595,7 @@ export default function OwnerPwa({
                       : 'bg-emerald-600 text-white'
                   }`}
                 >
-                  {shopManualOpen ? 'Turn OFF' : 'Turn ON'}
+                  {savingId ? 'Saving...' : shopManualOpen ? 'Close Shop' : 'Open Shop'}
                 </button>
               </div>
 
@@ -571,17 +603,19 @@ export default function OwnerPwa({
                 <div className="flex items-center gap-3">
                   <span
                     className={`flex h-11 w-11 items-center justify-center rounded-full ${
-                      loyaltyOn ? 'bg-emerald-600 text-white' : 'bg-amber-500 text-[#17120F]'
+                      loyaltyOn ? 'bg-emerald-600 text-white' : 'bg-[#E5DFD5] text-[#17120F]'
                     }`}
                   >
                     <Award className="h-5 w-5" />
                   </span>
                   <div>
                     <p className="text-sm font-extrabold">
-                      Loyalty Card {loyaltyOn ? 'ON' : 'OFF'}
+                      Loyalty Card: {loyaltyOn ? 'ON (Live)' : 'OFF'}
                     </p>
                     <p className="text-[11px] text-[#665B54]">
-                      Dine-In &amp; Counter Stamp Card
+                      {loyaltyOn
+                        ? 'Customers see Stamps & Google Wallet pass'
+                        : 'Hidden from customers · Tap Turn ON to enable'}
                     </p>
                   </div>
                 </div>
@@ -603,7 +637,7 @@ export default function OwnerPwa({
                       : 'bg-emerald-600 text-white'
                   }`}
                 >
-                  {loyaltyOn ? 'Turn OFF' : 'Turn ON'}
+                  {savingId ? 'Saving...' : loyaltyOn ? 'Turn OFF' : 'Turn ON'}
                 </button>
               </div>
             </section>

@@ -126,7 +126,10 @@ function installFailSafeMock(opts = {}) {
 }
 
 test('Fail-Safe 1: DB error in menu_items or bakery_settings pauses ordering and never falls back to open, default prices, or in_stock', async () => {
-  const mockMenuErr = installFailSafeMock({ failMenu: true });
+  const mockMenuErr = installFailSafeMock({
+    failMenu: true,
+    settings: { manual_open_override: 'open' },
+  });
   try {
     const storeRes = makeMockRes();
     await storeMod.default({ method: 'GET', headers: {} }, storeRes);
