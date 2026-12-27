@@ -318,6 +318,9 @@ function installStatefulSupabaseMock(opts = {}) {
 
 test('Rule 1: Custom Cake order is created on server BEFORE UPI payment and returns server paymentQr advance', async () => {
   const mock = installStatefulSupabaseMock();
+  const futureIstDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(
+    new Date(Date.now() + 2 * 86400000)
+  );
   try {
     const req = {
       method: 'POST',
@@ -329,7 +332,7 @@ test('Rule 1: Custom Cake order is created on server BEFORE UPI payment and retu
         orderMode: 'Custom Cake',
         customerName: 'Customer One',
         customerPhone: '9876543210',
-        pickupDate: '2026-12-26',
+        pickupDate: futureIstDate,
         pickupSlot: 'Evening (5 PM – 8 PM)',
         paymentMethod: 'UPI_UTR',
         gpsLat: 16.7535,
@@ -609,6 +612,12 @@ test('Rule 5: reconcileSavedCart refreshes stale localStorage cart prices from s
 
 test('Rule 6: Custom Cake allows valid future IST date/weight/slot (201) and rejects past date, invalid weight, and invalid slot', async () => {
   const mock = installStatefulSupabaseMock();
+  const futureIstDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(
+    new Date(Date.now() + 2 * 86400000)
+  );
+  const pastIstDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(
+    new Date(Date.now() - 2 * 86400000)
+  );
   try {
     const cookie = makeCookieHeader({ sub: 'u6', name: 'Cake Buyer', email: 'cake@gmail.com', isOwner: false });
 
@@ -623,7 +632,7 @@ test('Rule 6: Custom Cake allows valid future IST date/weight/slot (201) and rej
           customerPhone: '9876543210',
           gpsLat: 16.7535,
           gpsLng: 78.0222,
-          pickupDate: '2026-12-26',
+          pickupDate: futureIstDate,
           pickupSlot: 'Evening (5 PM – 8 PM)',
           paymentMethod: 'UPI_UTR',
           customCake: { occasion: 'Birthday', weightId: 'one', dietary: '100% Eggless', flavour: 'Red Velvet' },
@@ -634,7 +643,7 @@ test('Rule 6: Custom Cake allows valid future IST date/weight/slot (201) and rej
     assert.equal(validRes.statusCode, 201);
 
     for (const [label, patch] of [
-      ['past date', { pickupDate: '2026-12-23' }],
+      ['past date', { pickupDate: pastIstDate }],
       ['invalid date', { pickupDate: '2026-02-30' }],
       ['invalid weight', { customCake: { occasion: 'Birthday', weightId: 'giant-50kg', dietary: '100% Eggless', flavour: 'Vanilla' } }],
       ['invalid slot', { pickupSlot: '3:00 AM Midnight' }],
@@ -650,7 +659,7 @@ test('Rule 6: Custom Cake allows valid future IST date/weight/slot (201) and rej
             customerPhone: '9876543210',
             gpsLat: 16.7535,
             gpsLng: 78.0222,
-            pickupDate: '2026-12-26',
+            pickupDate: futureIstDate,
             pickupSlot: 'Evening (5 PM – 8 PM)',
             paymentMethod: 'UPI_UTR',
             customCake: { occasion: 'Birthday', weightId: 'one', dietary: '100% Eggless', flavour: 'Red Velvet' },

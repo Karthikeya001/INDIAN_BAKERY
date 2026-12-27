@@ -10,6 +10,7 @@ import {
   MessageCircle,
   PackageCheck,
   Phone,
+  Printer,
   RotateCcw,
   Sparkles,
   Volume2,
@@ -17,6 +18,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { EASE_OUT } from '../utils/motion';
+import { printThermalOrderSlip } from '../utils/thermalPrint';
 
 const COLUMNS = [
   { id: 'new', label: 'New', statuses: ['new'], accent: 'bg-[#F2B400] text-[#17120F]' },
@@ -166,6 +168,14 @@ function OrderCard({
             <span>WhatsApp</span>
           </a>
         )}
+        <button
+          type="button"
+          onClick={() => printThermalOrderSlip(ord)}
+          className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-[#17120F] px-3.5 text-xs font-bold text-[#F2B400]"
+        >
+          <Printer className="h-3.5 w-3.5" />
+          <span>58mm Slip</span>
+        </button>
       </div>
 
       {/* Custom Cake Slot / Delivery Address */}

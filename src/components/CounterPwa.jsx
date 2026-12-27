@@ -4,14 +4,18 @@ import {
   ArrowLeft,
   Bell,
   BellRing,
+  Cake,
   CheckCircle2,
   ChefHat,
   Clock,
+  Flame,
   Lock,
   MapPin,
   MessageCircle,
+  Monitor,
   PackageCheck,
   Phone,
+  Printer,
   RefreshCw,
   ShoppingBag,
   Smartphone,
@@ -29,6 +33,7 @@ import {
   subscribeDevicePush,
 } from '../utils/pwaInstall';
 import { playOrderChime } from '../utils/sound';
+import { printThermalOrderSlip } from '../utils/thermalPrint';
 import AdminMenuTab from './AdminMenuTab';
 import GoogleOneTap from './GoogleOneTap';
 import PwaInstallGuideModal from './PwaInstallGuideModal';
@@ -62,7 +67,7 @@ function buildCustomerWaUrl(ord) {
   return `https://wa.me/91${digits}?text=${encodeURIComponent(msg)}`;
 }
 
-function LargeCounterOrderCard({ ord, savingKey, onRunAction }) {
+function LargeCounterOrderCard({ ord, storeSettings, savingKey, onRunAction }) {
   const dueAmount =
     ord.advance_due > 0 && ord.advance_due < ord.subtotal ? ord.advance_due : ord.subtotal;
   const isPaid = ord.payment_status === 'paid';
@@ -202,7 +207,15 @@ function LargeCounterOrderCard({ ord, savingKey, onRunAction }) {
           )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex flex-wrap shrink-0 items-center gap-2">
+          <button
+            type="button"
+            onClick={() => printThermalOrderSlip(ord, storeSettings)}
+            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-[#17120F] px-3.5 text-xs font-extrabold text-[#F2B400]"
+          >
+            <Printer className="h-3.5 w-3.5" />
+            <span>58mm Slip</span>
+          </button>
           {ord.customer_phone && (
             <a
               href={`tel:${ord.customer_phone}`}
@@ -894,14 +907,25 @@ export default function CounterPwa({
             </button>
           </div>
 
-          {user.isOwner && (
+          <div className="flex flex-wrap items-center gap-2">
             <a
-              href="/owner"
-              className="min-h-[38px] rounded-full bg-[#F2B400] px-3.5 py-2 text-[11px] font-extrabold text-[#17120F]"
+              href="/token"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-white/15 px-3.5 py-2 text-[11px] font-extrabold text-white"
             >
-              Open IB Owner
+              <Monitor className="h-3.5 w-3.5 text-[#F2B400]" />
+              <span>TV Token Board</span>
             </a>
-          )}
+            {user.isOwner && (
+              <a
+                href="/owner"
+                className="min-h-[38px] rounded-full bg-[#F2B400] px-3.5 py-2 text-[11px] font-extrabold text-[#17120F]"
+              >
+                Open IB Owner
+              </a>
+            )}
+          </div>
         </div>
       </header>
 
@@ -958,6 +982,74 @@ export default function CounterPwa({
           </div>
         )}
 
+        {/* Today's Birthdays 1-Tap Counter Strip (Free Daily Birthday Alerts) */}
+        {Array.isArray(data?.todaysBirthdays) && data.todaysBirthdays.length > 0 && (
+          <div className="mb-4 rounded-[22px] border border-[#F2B400] bg-[#17120F] p-4 text-white shadow-md">
+            <div className="flex items-center gap-2 text-xs font-extrabold text-[#F2B400] uppercase">
+              <Cake className="h-4 w-4" />
+              <span>Today&apos;s Birthdays ({data.todaysBirthdays.length})</span>
+            </div>
+            <div className="mt-2.5 flex flex-wrap gap-2">
+              {data.todaysBirthdays.map((b) => {
+                const digits = String(b.phone || '').replace(/\D/g, '').slice(-10);
+                const msg = `Happy Birthday ${b.name}! Your birthday treat & fresh celebration cakes are waiting at INDIAN BAKERY, Padmavathi Colony!`;
+                return (
+                  <div
+                    key={b.sub}
+                    className="flex items-center gap-2 rounded-full bg-white/10 px-3 py-1.5 text-xs"
+                  >
+                    <span className="font-bold">{b.name}</span>
+                    {digits.length === 10 && (
+                      <a
+                        href={`https://wa.me/91${digits}?text=${encodeURIComponent(msg)}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-2.5 py-1 text-[10px] font-extrabold text-white"
+                      >
+                        <MessageCircle className="h-3 w-3" />
+                        <span>Send Wish</span>
+                      </a>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Quick Fresh-Batch Live Countdown Controls */}
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-[18px] bg-white px-4 py-2.5 text-xs shadow-sm ring-1 ring-black/8">
+          <div className="flex items-center gap-1.5 font-extrabold text-[#17120F]">
+            <Flame className="h-4 w-4 text-amber-600" />
+            <span>
+              {data?.settings?.fresh_batch_label &&
+              data?.settings?.fresh_batch_until &&
+              new Date(data.settings.fresh_batch_until).getTime() > Date.now()
+                ? `Live Batch: ${data.settings.fresh_batch_label}`
+                : 'Live Batch Banner: OFF'}
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {[
+              { label: 'Hot Chicken Puffs Ready in 15 mins!', mins: 15, text: 'Hot Puffs 15m' },
+              { label: 'Fresh Chocolate Brownies Just Baked!', mins: 25, text: 'Fresh Brownies' },
+              { label: '', mins: 0, text: 'Clear' },
+            ].map((p) => (
+              <button
+                key={p.text}
+                type="button"
+                disabled={savingId === 'fresh_batch'}
+                onClick={() =>
+                  runAction({ action: 'set_fresh_batch', label: p.label, minutes: p.mins })
+                }
+                className="min-h-[32px] rounded-full bg-[#F6F2EB] px-3 text-[11px] font-extrabold text-[#17120F] hover:bg-[#EBE4D8]"
+              >
+                {p.text}
+              </button>
+            ))}
+          </div>
+        </div>
+
         {view === 'orders' ? (
           <>
             <div className="mb-4 flex flex-wrap gap-2">
@@ -995,6 +1087,7 @@ export default function CounterPwa({
                   <LargeCounterOrderCard
                     key={ord.id}
                     ord={ord}
+                    storeSettings={data?.settings}
                     savingKey={savingId}
                     onRunAction={runAction}
                   />

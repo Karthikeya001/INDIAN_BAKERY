@@ -1,5 +1,7 @@
 import { urlBase64ToUint8Array } from './counterAlerts';
 
+export { urlBase64ToUint8Array };
+
 export function isStandalonePwa() {
   if (typeof window === 'undefined') return false;
   return (

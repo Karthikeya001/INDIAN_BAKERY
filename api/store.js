@@ -1,4 +1,5 @@
 import { getLiveMenuMap } from './_menuCatalog.js';
+import { getPublicVapidKey, isPushConfigured } from './_push.js';
 import {
   getIstStoreStatus,
   getSessionFromRequest,
@@ -39,6 +40,42 @@ export default async function handler(req, res) {
     }
 
     try {
+      const reqUrl = new URL(req.url || '/', 'http://localhost');
+      const wantsTokenBoard = reqUrl.searchParams.get('tokenBoard') === '1';
+
+      if (wantsTokenBoard) {
+        const { settings } = await getStoreSettingsStrict(sb);
+        const sinceIso = new Date(Date.now() - 12 * 3600000).toISOString();
+        const { data: activeRows, error: tbErr } = await sb
+          .from('orders')
+          .select('id, customer_name, order_mode, table_number, guest_count, dining_preference, order_status, updated_at, created_at')
+          .in('order_status', ['accepted', 'preparing', 'ready'])
+          .gte('created_at', sinceIso)
+          .order('updated_at', { ascending: false })
+          .limit(36);
+
+        if (tbErr) {
+          return res.status(503).json({ error: 'Token board temporarily unavailable.', tokenBoard: [] });
+        }
+
+        const sanitizedBoard = (activeRows || []).map((row) => ({
+          id: row.id,
+          shortToken: String(row.id || '').slice(-4),
+          label: row.table_number || String(row.customer_name || 'Guest').split(' ')[0],
+          orderMode: row.order_mode,
+          diningPreference: row.dining_preference || 'Eat at Table',
+          guestCount: Number(row.guest_count || 1),
+          status: row.order_status,
+          updatedAt: row.updated_at || row.created_at,
+        }));
+        return res.status(200).json({
+          shopName: settings?.shop_name || 'INDIAN BAKERY',
+          freshBatchLabel: settings?.fresh_batch_label || '',
+          freshBatchUntil: settings?.fresh_batch_until || null,
+          tokenBoard: sanitizedBoard,
+        });
+      }
+
       const { settings, error: settingsErr } = await getStoreSettingsStrict(sb);
       if (settingsErr || !settings) {
         return res.status(503).json({
@@ -197,6 +234,12 @@ export default async function handler(req, res) {
           googleReviewHeadline:
             settings.google_review_headline ||
             'Loved our bakes at Indian Bakery? Scan to share an honest Google Review!',
+          freshBatchLabel: settings.fresh_batch_label || '',
+          freshBatchUntil: settings.fresh_batch_until || null,
+        },
+        pushMeta: {
+          configured: isPushConfigured(),
+          publicKey: getPublicVapidKey(),
         },
         status,
         menuOverrides,
@@ -232,11 +275,53 @@ export default async function handler(req, res) {
     }
 
     const eventType = String(body.eventType || '');
+    const user = getSessionFromRequest(req);
+
+    if (eventType === 'subscribe_customer_push') {
+      const sub = body.subscription || {};
+      const endpoint = String(sub.endpoint || '').trim();
+      const p256dh = String(sub.keys?.p256dh || '').trim();
+      const auth = String(sub.keys?.auth || '').trim();
+      if (!endpoint.startsWith('https://') || !p256dh || !auth) {
+        return res.status(400).json({ error: 'Invalid customer push subscription.' });
+      }
+      const { error: subErr } = await sb.from('push_subscriptions').upsert(
+        {
+          endpoint: endpoint.slice(0, 500),
+          p256dh: p256dh.slice(0, 300),
+          auth: auth.slice(0, 200),
+          actor_email: user?.email || 'customer',
+          actor_role: 'customer',
+          app_kind: 'customer',
+          user_agent: String(req.headers?.['user-agent'] || '').slice(0, 240),
+          active: true,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'endpoint' }
+      );
+      if (subErr) {
+        return res.status(400).json({
+          error: 'Could not enable alerts. Run supabase_upgrade_v12.sql in Supabase first.',
+        });
+      }
+      return res.status(200).json({ ok: true });
+    }
+
+    if (eventType === 'unsubscribe_customer_push') {
+      const endpoint = String(body.endpoint || '').trim();
+      if (endpoint) {
+        await sb
+          .from('push_subscriptions')
+          .update({ active: false, updated_at: new Date().toISOString() })
+          .eq('endpoint', endpoint)
+          .eq('app_kind', 'customer');
+      }
+      return res.status(200).json({ ok: true });
+    }
+
     if (!ALLOWED_EVENTS.has(eventType)) {
       return res.status(400).json({ error: 'Unsupported event type' });
     }
-
-    const user = getSessionFromRequest(req);
     const productId = String(body.productId || '').slice(0, 80);
     const tableCode = String(body.tableCode || '').slice(0, 20);
     const rawIp =

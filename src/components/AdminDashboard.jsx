@@ -448,6 +448,14 @@ export default function AdminDashboard({
             >
               <span>Counter App</span>
             </a>
+            <a
+              href="/token"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-white/12 px-3.5 text-xs font-extrabold text-white hover:bg-white/22"
+            >
+              <span>TV Token Board</span>
+            </a>
 
             {isOwner && (
               <button

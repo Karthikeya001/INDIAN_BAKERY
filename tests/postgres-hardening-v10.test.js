@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { execSync } from 'node:child_process';
 import EmbeddedPostgres from 'embedded-postgres';
 import { Pool } from 'pg';
@@ -15,6 +16,9 @@ process.env.SUPABASE_SERVICE_ROLE_KEY = 'test-service-role-key';
 const { signSession, SESSION_COOKIE_NAME } = await import('../api/_session.js');
 const ordersMod = await import('../api/orders.js');
 const adminMod = await import('../api/admin.js');
+const storeMod = await import('../api/store.js');
+const walletMod = await import('../api/_wallet.js');
+const pushMod = await import('../api/_push.js');
 const logoutMod = await import('../api/auth/logout.js');
 const meMod = await import('../api/auth/me.js');
 
@@ -322,6 +326,7 @@ test.before(async () => {
     'supabase_upgrade_v9.sql',
     'supabase_upgrade_v10.sql',
     'supabase_upgrade_v11.sql',
+    'supabase_upgrade_v12.sql',
   ];
   for (const file of migrationFiles) {
     const sql = fs.readFileSync(path.join(ROOT, file), 'utf8');
@@ -867,16 +872,16 @@ test('10. Real Postgres: Bulk sold-out alerts the owner in owner_alerts', async 
   }
 });
 
-test('11. Real Postgres: supabase_upgrade_v10.sql & v11.sql are safely idempotent when run twice', async () => {
-  for (const file of ['supabase_upgrade_v10.sql', 'supabase_upgrade_v11.sql']) {
+test('11. Real Postgres: supabase_upgrade_v10.sql, v11.sql & v12.sql are safely idempotent when run twice', async () => {
+  for (const file of ['supabase_upgrade_v10.sql', 'supabase_upgrade_v11.sql', 'supabase_upgrade_v12.sql']) {
     const sql = fs.readFileSync(path.join(ROOT, file), 'utf8');
     await pool.query(sql);
   }
   const colCheck = await pool.query(
     `select column_name from information_schema.columns
-     where table_schema = 'public' and table_name = 'orders' and column_name in ('utr_submit_count', 'guest_count', 'dining_preference')`
+     where table_schema = 'public' and table_name = 'bakery_settings' and column_name in ('fresh_batch_label', 'fresh_batch_until')`
   );
-  assert.equal(colCheck.rows.length, 3);
+  assert.equal(colCheck.rows.length, 2);
 });
 
 test('12. Real Postgres: Delivery disabled (400), remote orders blocked (403), and menu store stays open to all', async () => {
@@ -1041,4 +1046,139 @@ test('14. Real Postgres: Owner Loyalty settings, paid visit stamp progress, Birt
     );
     restore();
   }
+});
+
+test('15. Real Postgres: Customer Web Push, Fresh-Batch timer, Sanitized /token board & Today Birthdays', async () => {
+  const restore = installRealPostgresFetchBridge(pool);
+  const sent = [];
+  pushMod.setPushSenderForTests(async (_sub, payload) => sent.push(JSON.parse(payload)));
+  try {
+    // Subscribe customer phone push
+    const custSubRes = makeMockRes();
+    await storeMod.default(
+      {
+        method: 'POST',
+        headers: {},
+        body: {
+          eventType: 'subscribe_customer_push',
+          subscription: { endpoint: 'https://push.test/cust-1', keys: { p256dh: 'ck', auth: 'ca' } },
+        },
+      },
+      custSubRes
+    );
+    assert.equal(custSubRes.statusCode, 200);
+
+    // Staff cannot broadcast customer offer push (403), Owner can (200)
+    const staffPushRes = makeMockRes();
+    await adminMod.default(
+      {
+        method: 'POST',
+        headers: { cookie: makeJwtCookie({ sub: 's1', name: 'Staff', email: 'staff@indianbakery.in' }) },
+        body: { action: 'send_customer_push', title: 'Hi', body: 'Test offer' },
+      },
+      staffPushRes
+    );
+    assert.equal(staffPushRes.statusCode, 403);
+
+    const ownerPushRes = makeMockRes();
+    await adminMod.default(
+      {
+        method: 'POST',
+        headers: { cookie: makeJwtCookie({ sub: 'o1', name: 'Owner', email: 'owner@indianbakery.in' }) },
+        body: { action: 'send_customer_push', title: 'Hot Puffs!', body: 'Fresh batch ready at counter.' },
+      },
+      ownerPushRes
+    );
+    assert.equal(ownerPushRes.statusCode, 200);
+    assert.equal(sent.length, 1);
+
+    // Staff CAN set fresh_batch countdown
+    const batchRes = makeMockRes();
+    await adminMod.default(
+      {
+        method: 'POST',
+        headers: { cookie: makeJwtCookie({ sub: 's1', name: 'Staff', email: 'staff@indianbakery.in' }) },
+        body: { action: 'set_fresh_batch', label: 'Hot Puffs Out in 15 mins', minutes: 15 },
+      },
+      batchRes
+    );
+    assert.equal(batchRes.statusCode, 200);
+    assert.equal(batchRes.body.settings.fresh_batch_label, 'Hot Puffs Out in 15 mins');
+
+    // Public ?tokenBoard=1 hides customer_phone & customer_email cleanly
+    await pool.query(
+      `insert into public.orders (id, customer_sub, customer_name, customer_email, customer_phone, order_mode, table_number, guest_count, dining_preference, items, subtotal, payment_method, payment_status, order_status)
+       values ('IB-TOKEN-99', 'cust-pg-1', 'Riya Sharma', 'riya@gmail.com', '9876543210', 'Dine-In', 'Table 3', 3, 'Eat at Table', '[]'::jsonb, 120, 'COD', 'unpaid_cod', 'ready')`
+    );
+    const tbRes = makeMockRes();
+    await storeMod.default({ method: 'GET', url: '/api/store?tokenBoard=1', headers: {} }, tbRes);
+    assert.equal(tbRes.statusCode, 200);
+    const item = tbRes.body.tokenBoard.find((t) => t.id === 'IB-TOKEN-99');
+    assert.ok(item);
+    assert.equal(item.label, 'Table 3');
+    assert.equal(item.status, 'ready');
+    assert.equal(item.customer_phone, undefined, 'Public token board must never leak phone numbers');
+    assert.equal(item.customer_email, undefined, 'Public token board must never leak emails');
+
+    // Today's Birthday IST check on GET /api/admin (visible to Counter Staff)
+    const todayIst = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+    const todayMmdd = todayIst.slice(5);
+    await pool.query(
+      `insert into public.customers (sub, email, name, phone, birthday_mmdd, birthday_opt_in)
+       values ('cust-bday-today', 'b@gmail.com', 'Riya Birthday', '9999988888', $1, true)
+       on conflict (sub) do update set birthday_mmdd = $1, birthday_opt_in = true`,
+      [todayMmdd]
+    );
+    const counterGet = makeMockRes();
+    await adminMod.default(
+      { method: 'GET', headers: { cookie: makeJwtCookie({ sub: 's1', name: 'Staff', email: 'staff@indianbakery.in' }) } },
+      counterGet
+    );
+    assert.equal(counterGet.statusCode, 200);
+    assert.equal(counterGet.body.todaysBirthdays.some((b) => b.name === 'Riya Birthday'), true);
+  } finally {
+    pushMod.setPushSenderForTests(null);
+    await pool.query(
+      `update public.menu_items set in_stock = true where id in ('chicken-tikka-roll', 'chocolate-melody')`
+    );
+    restore();
+  }
+});
+
+test('16. Google Wallet Loyalty Pass: Generates verifiable RS256 Save URL with shop coordinates', () => {
+  const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', {
+    modulusLength: 2048,
+    publicKeyEncoding: { type: 'spki', format: 'pem' },
+    privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+  });
+  process.env.GOOGLE_WALLET_ISSUER_ID = '3388000000022123456';
+  process.env.GOOGLE_WALLET_SA_EMAIL = 'wallet@indian-bakery.iam.gserviceaccount.com';
+  process.env.GOOGLE_WALLET_SA_PRIVATE_KEY = privateKey;
+
+  assert.equal(walletMod.isGoogleWalletConfigured(), true);
+  const url = walletMod.buildGoogleWalletSaveUrl({
+    customerSub: 'cust-wallet-1',
+    customerName: 'Riya',
+    completedVisits: 4,
+    targetVisits: 5,
+    rewardText: 'Free Honey Pastry',
+    shopLat: 16.753488,
+    shopLng: 78.022172,
+  });
+  assert.match(url, /^https:\/\/pay\.google\.com\/gp\/v\/save\//);
+  const jwt = url.replace('https://pay.google.com/gp/v/save/', '');
+  const [hdr, pay, sig] = jwt.split('.');
+  const verifier = crypto.createVerify('RSA-SHA256');
+  verifier.update(`${hdr}.${pay}`);
+  verifier.end();
+  assert.equal(verifier.verify(publicKey, Buffer.from(sig, 'base64url')), true);
+
+  const decoded = JSON.parse(Buffer.from(pay, 'base64url').toString('utf8'));
+  assert.equal(decoded.aud, 'google');
+  assert.equal(decoded.payload.loyaltyClasses[0].locations[0].latitude, 16.753488);
+  assert.equal(decoded.payload.loyaltyObjects[0].loyaltyPoints.balance.string, '4 / 5');
+
+  delete process.env.GOOGLE_WALLET_ISSUER_ID;
+  delete process.env.GOOGLE_WALLET_SA_EMAIL;
+  delete process.env.GOOGLE_WALLET_SA_PRIVATE_KEY;
 });

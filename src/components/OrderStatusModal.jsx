@@ -2,6 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
   Award,
+  Bell,
+  BellRing,
   Cake,
   CheckCircle2,
   Clock,
@@ -9,14 +11,17 @@ import {
   MapPin,
   MessageCircle,
   PackageCheck,
+  Plus,
   RefreshCw,
   Repeat,
   Send,
   Star,
+  Wallet,
   X,
 } from 'lucide-react';
 import { STORE_INFO } from '../data/bakeryData';
 import { EASE_OUT, PRESS_TAP } from '../utils/motion';
+import { urlBase64ToUint8Array } from '../utils/pwaInstall';
 import { resolveStoreMeta } from '../utils/storeDisplay';
 import UpiQrCard from './UpiQrCard';
 
@@ -39,11 +44,23 @@ const PAY_BADGES = {
   refunded: { label: 'Refund Sent', cls: 'bg-emerald-600 text-white' },
 };
 
-export default function OrderStatusModal({ user, storeSettings, onRequireSignIn, onReorder, onClose }) {
+export default function OrderStatusModal({
+  user,
+  storeSettings,
+  pushMeta = { configured: false, publicKey: '' },
+  quickUpsellProducts = [],
+  onRequireSignIn,
+  onReorder,
+  onQuickAddUpsell,
+  onClose,
+}) {
   const prefersReduced = useReducedMotion();
   const meta = resolveStoreMeta(storeSettings);
   const [orders, setOrders] = useState([]);
   const [loyalty, setLoyalty] = useState(null);
+  const [custPushOn, setCustPushOn] = useState(false);
+  const [custPushMsg, setCustPushMsg] = useState('');
+  const [custPushBusy, setCustPushBusy] = useState(false);
   const [birthdayMonth, setBirthdayMonth] = useState('01');
   const [birthdayDay, setBirthdayDay] = useState('01');
   const [birthdayOptIn, setBirthdayOptIn] = useState(false);
@@ -146,6 +163,64 @@ export default function OrderStatusModal({ user, storeSettings, onRequireSignIn,
   useEffect(() => {
     loadOrders();
   }, [user]);
+
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+    navigator.serviceWorker
+      .getRegistration('/')
+      .then((reg) => reg?.pushManager?.getSubscription())
+      .then((sub) => {
+        if (sub) setCustPushOn(true);
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleEnableCustomerPush = async () => {
+    if (custPushBusy) return;
+    if (typeof window === 'undefined' || !('Notification' in window) || !('serviceWorker' in navigator) || !('PushManager' in window)) {
+      setCustPushMsg('On iPhone: tap Share → Add to Home Screen first to enable notifications.');
+      return;
+    }
+    const vapidKey = pushMeta?.publicKey || import.meta.env.VITE_VAPID_PUBLIC_KEY || '';
+    if (!vapidKey) {
+      setCustPushMsg('Push notifications need VAPID keys configured on the server.');
+      return;
+    }
+    setCustPushBusy(true);
+    setCustPushMsg('');
+    try {
+      const perm = await Notification.requestPermission();
+      if (perm !== 'granted') {
+        setCustPushMsg('Notification permission was declined.');
+        return;
+      }
+      const reg = await navigator.serviceWorker.register('/customer-sw.js', { scope: '/' });
+      let sub = await reg.pushManager.getSubscription();
+      if (!sub) {
+        sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(vapidKey),
+        });
+      }
+      const res = await fetch('/api/store', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ eventType: 'subscribe_customer_push', subscription: sub.toJSON() }),
+      });
+      if (res.ok) {
+        setCustPushOn(true);
+        setCustPushMsg('Offer & fresh-batch phone alerts enabled!');
+      } else {
+        const j = await res.json().catch(() => ({}));
+        setCustPushMsg(j.error || 'Could not save alert subscription.');
+      }
+    } catch (err) {
+      setCustPushMsg(err.message || 'Could not enable alerts right now.');
+    } finally {
+      setCustPushBusy(false);
+    }
+  };
 
   const handleFeedbackSubmit = async (e) => {
     e.preventDefault();
@@ -278,8 +353,57 @@ export default function OrderStatusModal({ user, storeSettings, onRequireSignIn,
               Total verified paid visits: {loyalty.completedVisits}. Every completed counter order
               adds 1 stamp automatically.
             </p>
+
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              {loyalty.walletConfigured && loyalty.walletSaveUrl ? (
+                <a
+                  href={loyalty.walletSaveUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-white px-4 text-xs font-extrabold text-[#17120F] shadow"
+                >
+                  <Wallet className="h-3.5 w-3.5 text-[#A05D29]" />
+                  <span>Add to Google Wallet (Near-Shop Pass)</span>
+                </a>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1.5 text-[10px] font-semibold text-white/75">
+                  <Wallet className="h-3 w-3 text-[#F2B400]" />
+                  <span>Google Wallet Pass: Owner Issuer keys not connected yet</span>
+                </span>
+              )}
+            </div>
           </div>
         )}
+
+        {/* Waiting-Table Dessert / Drink Upsell While Order Prepares */}
+        {user &&
+          orders.some((o) => ['new', 'accepted', 'preparing'].includes(o.order_status)) &&
+          quickUpsellProducts.length > 0 &&
+          onQuickAddUpsell && (
+            <div className="mt-4 rounded-[20px] border border-[#F2B400]/50 bg-[#FFF9E6] p-3.5 text-xs text-[#17120F]">
+              <p className="font-extrabold uppercase text-[#A05D29]">
+                While Your Order Is Preparing
+              </p>
+              <p className="mt-0.5 text-[11px] text-[#665B54]">
+                Want to add a quick pastry, ₹1 sweet, or cold shake to your table?
+              </p>
+              <div className="mt-2.5 flex flex-wrap gap-2">
+                {quickUpsellProducts.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => onQuickAddUpsell(p)}
+                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full bg-white px-3 text-[11px] font-extrabold shadow-sm ring-1 ring-black/10"
+                  >
+                    <Plus className="h-3 w-3 text-emerald-600" />
+                    <span>
+                      {p.name} · ₹{p.price}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
         {/* Real Orders List */}
         {!user ? (
@@ -403,6 +527,36 @@ export default function OrderStatusModal({ user, storeSettings, onRequireSignIn,
             })}
           </div>
         )}
+
+        {/* Free Phone Push Offers Opt-In (Customer Allow Button + iPhone PWA Tip) */}
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-[22px] bg-[var(--card)] p-4 soft-card-shadow">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5 text-xs font-extrabold text-[#17120F]">
+              {custPushOn ? (
+                <BellRing className="h-4 w-4 text-emerald-600" />
+              ) : (
+                <Bell className="h-4 w-4 text-[var(--accent)]" />
+              )}
+              <span>Get Fresh Batch &amp; Birthday Offer Alerts</span>
+            </div>
+            <p className="mt-0.5 text-[11px] text-[var(--ink-muted)]">
+              Free phone notification — no spam. iPhone Safari users: Add to Home Screen first.
+            </p>
+            {custPushMsg && (
+              <p className="mt-1 text-[11px] font-bold text-emerald-700">{custPushMsg}</p>
+            )}
+          </div>
+          <button
+            type="button"
+            disabled={custPushBusy}
+            onClick={handleEnableCustomerPush}
+            className={`min-h-[38px] shrink-0 rounded-full px-4 text-xs font-extrabold ${
+              custPushOn ? 'bg-emerald-600 text-white' : 'bg-[#0E0C0E] text-[#F2B400]'
+            }`}
+          >
+            {custPushBusy ? 'Enabling...' : custPushOn ? 'Alerts ON ✓' : 'Allow Offers'}
+          </button>
+        </div>
 
         {/* Optional Birthday Cake Reminder Opt-In + Google Review Link */}
         {user && (

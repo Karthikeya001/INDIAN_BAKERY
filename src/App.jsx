@@ -9,6 +9,7 @@ import {
   Copy,
   DoorOpen,
   ExternalLink,
+  Flame,
   Home,
   LayoutGrid,
   MapPin,
@@ -23,6 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import { CATEGORIES, PRODUCTS, REAL_COMBOS, STORE_INFO } from './data/bakeryData';
+import { TELUGU_CATEGORIES, TELUGU_DISHES, TELUGU_UI } from './data/teluguMenu';
 import { detectInAppBrowserName } from './utils/browserEnv';
 import { loadPendingOrderAttempt } from './utils/checkoutStorage';
 import { EASE_OUT, PRESS_TAP } from './utils/motion';
@@ -46,6 +48,7 @@ import VegMark from './components/VegMark';
 import GoogleOneTap from './components/GoogleOneTap';
 import SignInGateModal from './components/SignInGateModal';
 import AdminDashboard from './components/AdminDashboard';
+import TokenDisplayBoard from './components/TokenDisplayBoard';
 
 const THEMES = [
   { id: 'bakers', label: 'Indian Bakers' },
@@ -80,6 +83,11 @@ export default function App() {
   const [isAdminRoute, setIsAdminRoute] = useState(
     () => typeof window !== 'undefined' && window.location.pathname === '/admin'
   );
+  const [isTokenRoute, setIsTokenRoute] = useState(
+    () => typeof window !== 'undefined' && window.location.pathname === '/token'
+  );
+  const [lang, setLang] = useState('en');
+  const [storePushMeta, setStorePushMeta] = useState({ configured: false, publicKey: '' });
   const [tableQrCode] = useState(() => {
     if (typeof window === 'undefined') return '';
     const t = new URLSearchParams(window.location.search).get('table') || '';
@@ -94,7 +102,7 @@ export default function App() {
   // Skip the door intro immediately for /admin or Table QR links (?table=...)
   const [showEntrance, setShowEntrance] = useState(() => {
     if (typeof window === 'undefined') return true;
-    const isAd = window.location.pathname === '/admin';
+    const isAd = window.location.pathname === '/admin' || window.location.pathname === '/token';
     const hasTable = new URLSearchParams(window.location.search).has('table');
     return !isAd && !hasTable;
   });
@@ -289,6 +297,7 @@ export default function App() {
         setLiveStoreChecked(true);
         if (!data) return;
         if (data.settings) setStoreSettings(data.settings);
+        if (data.pushMeta) setStorePushMeta(data.pushMeta);
         if (data.status) {
           const fallback = getStoreOpenStatus(new Date(), data.settings || storeSettingsRef.current);
           setStoreStatus({
@@ -328,6 +337,7 @@ export default function App() {
   useEffect(() => {
     const onPop = () => {
       setIsAdminRoute(window.location.pathname === '/admin');
+      setIsTokenRoute(window.location.pathname === '/token');
     };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
@@ -777,6 +787,17 @@ export default function App() {
     return <LoadingSkeleton />;
   }
 
+  if (isTokenRoute) {
+    return (
+      <TokenDisplayBoard
+        onBackToStore={() => {
+          window.history.pushState({}, '', '/');
+          setIsTokenRoute(false);
+        }}
+      />
+    );
+  }
+
   if (isAdminRoute) {
     return (
       <AdminDashboard
@@ -1030,7 +1051,28 @@ export default function App() {
           </div>
         )}
 
-        {/* Live Owner-Scheduled Promotional Banners */}
+        {/* Live Owner-Scheduled Promotional Banners & Fresh-Batch Timer */}
+        {storeSettings?.freshBatchLabel &&
+          storeSettings?.freshBatchUntil &&
+          new Date(storeSettings.freshBatchUntil).getTime() > Date.now() && (
+            <div className="mx-auto max-w-[1200px] px-4 pt-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-[18px] bg-[#F2B400] px-4 py-2.5 text-xs font-extrabold text-[#17120F] shadow-md">
+                <span className="inline-flex items-center gap-2">
+                  <Flame className="h-4 w-4 text-red-700" />
+                  <span>FRESH BATCH LIVE: {storeSettings.freshBatchLabel}</span>
+                </span>
+                <span className="rounded-full bg-[#17120F] px-3 py-0.5 text-[10px] text-[#F2B400]">
+                  Ends{' '}
+                  {new Date(storeSettings.freshBatchUntil).toLocaleTimeString('en-IN', {
+                    timeZone: 'Asia/Kolkata',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })}
+                </span>
+              </div>
+            </div>
+          )}
+
         {activeOffers.banners?.length > 0 && (
           <div className="mx-auto max-w-[1200px] px-4 pt-3">
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-[20px] bg-[#17120F] px-4 py-3 text-white shadow-lg ring-1 ring-[#F2B400]/45">
@@ -1134,18 +1176,38 @@ export default function App() {
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div>
               <p className="text-xs font-bold tracking-wider text-[var(--accent)] uppercase">
-                Curated Visual Counter {menuSource === 'sheet' ? '· Live Sheet Synced' : ''}
+                {lang === 'te' ? TELUGU_UI.curatedCounter : 'Curated Visual Counter'}{' '}
+                {menuSource === 'sheet' ? '· Live Sheet Synced' : ''}
               </p>
               <h2 className="font-display mt-1 text-3xl uppercase text-[var(--ink)] sm:text-4xl">
-                Pick a Bake, Bite or Shake
+                {lang === 'te' ? TELUGU_UI.pickBake : 'Pick a Bake, Bite or Shake'}
               </h2>
             </div>
-            <button
-              onClick={() => setFullMenuOpen(true)}
-              className="min-h-[44px] rounded-full bg-[var(--surface)] px-4 py-2 text-xs font-bold text-[var(--ink)] transition hover:opacity-85"
-            >
-              View All 305+ Prices & Custom Cakes →
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center rounded-full bg-[var(--surface)] p-1 text-[11px] font-extrabold">
+                {[
+                  { id: 'en', label: 'EN' },
+                  { id: 'te', label: 'తెలుగు' },
+                ].map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setLang(opt.id)}
+                    className={`min-h-[34px] rounded-full px-3 transition ${
+                      lang === opt.id ? 'bg-[#0E0C0E] text-[#F2B400]' : 'text-[var(--ink)]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+              <button
+                onClick={() => setFullMenuOpen(true)}
+                className="min-h-[44px] rounded-full bg-[var(--surface)] px-4 py-2 text-xs font-bold text-[var(--ink)] transition hover:opacity-85"
+              >
+                {lang === 'te' ? TELUGU_UI.viewAll : 'View All 305+ Prices & Custom Cakes →'}
+              </button>
+            </div>
           </div>
 
           {/* Search + Veg/Non-Veg Toggle + Category Chips (Clean inline bar, no overlapping double sticky) */}
@@ -1157,7 +1219,7 @@ export default function App() {
                   type="search"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search roll, fruit cake, brownie, shake..."
+                  placeholder={lang === 'te' ? TELUGU_UI.searchPlaceholder : 'Search roll, fruit cake, brownie, shake...'}
                   aria-label="Search menu items"
                   className="min-h-[44px] w-full rounded-full bg-[var(--card)] pr-4 pl-10 text-xs font-semibold text-[var(--ink)] soft-card-shadow placeholder:text-[var(--ink-muted)] focus:outline-2 focus:outline-[var(--accent)]"
                 />
@@ -1165,9 +1227,9 @@ export default function App() {
 
               <div className="flex items-center gap-1.5 self-start rounded-full bg-[var(--surface)] p-1">
                 {[
-                  { id: 'all', label: 'All' },
-                  { id: 'veg', label: 'Veg', dot: 'bg-emerald-600' },
-                  { id: 'nonveg', label: 'Non-Veg', dot: 'bg-red-600' },
+                  { id: 'all', label: lang === 'te' ? TELUGU_UI.all : 'All' },
+                  { id: 'veg', label: lang === 'te' ? TELUGU_UI.veg : 'Veg', dot: 'bg-emerald-600' },
+                  { id: 'nonveg', label: lang === 'te' ? TELUGU_UI.nonveg : 'Non-Veg', dot: 'bg-red-600' },
                 ].map((f) => {
                   const active = dietFilter === f.id;
                   return (
@@ -1200,7 +1262,7 @@ export default function App() {
                         : 'bg-[var(--card)] text-[var(--ink)] soft-card-shadow hover:opacity-85'
                     }`}
                   >
-                    {cat}
+                    {lang === 'te' ? TELUGU_CATEGORIES[cat] || cat : cat}
                   </motion.button>
                 );
               })}
@@ -1275,10 +1337,10 @@ export default function App() {
                       )}
                     </div>
                     <h3 className="mt-1.5 line-clamp-2 text-[13px] leading-snug font-bold text-[var(--ink)] sm:text-base">
-                      {product.name}
+                      {lang === 'te' ? TELUGU_DISHES[product.id]?.name || product.name : product.name}
                     </h3>
                     <p className="mt-1 hidden line-clamp-1 text-xs text-[var(--ink-muted)] sm:block">
-                      {product.oneLine}
+                      {lang === 'te' ? TELUGU_DISHES[product.id]?.oneLine || product.oneLine : product.oneLine}
                     </p>
                   </div>
 
@@ -1737,8 +1799,26 @@ export default function App() {
           <OrderStatusModal
             user={user}
             storeSettings={storeSettings}
+            pushMeta={storePushMeta}
+            quickUpsellProducts={menuProducts
+              .filter((p) =>
+                ['pineapple-pastry', 'dark-choco-shake', 'chocolate-melody', 'mint-virgin-mojito'].includes(p.id) &&
+                p.inStock
+              )
+              .slice(0, 3)}
             onRequireSignIn={() => setSignInGateOpen(true)}
             onReorder={handleReorderItems}
+            onQuickAddUpsell={(p) => {
+              handleAddToCart({
+                ...p,
+                unitPrice: p.price,
+                selectedSize: p.sizes?.[0]?.label || 'Regular',
+                selectedVariant: p.variants?.[0] || 'Classic',
+                personalNote: 'Added while order preparing',
+              });
+              setOrderModalOpen(false);
+              setBundleOpen(true);
+            }}
             onClose={() => setOrderModalOpen(false)}
           />
         )}

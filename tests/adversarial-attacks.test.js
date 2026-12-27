@@ -667,6 +667,9 @@ test('Attack 6 & 7: Double Tap (Customer & Parallel Staff Verification) + Lost R
   try {
     const custCookie = makeCookie({ sub: 'cust-1', name: 'Customer', email: 'c@gmail.com' });
     const staffCookie = makeCookie({ sub: 's1', name: 'Staff', email: 'staff@indianbakery.in' });
+    const futureIstDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(
+      new Date(Date.now() + 2 * 86400000)
+    );
 
     // Customer double-tap & lost-reply retry with exact same Idempotency-Key (Custom Cake advance UPI)
     const first = makeMockRes();
@@ -678,7 +681,7 @@ test('Attack 6 & 7: Double Tap (Customer & Parallel Staff Verification) + Lost R
           headers: { cookie: custCookie, 'idempotency-key': 'idem-lost-reply-42' },
           body: {
             orderMode: 'Custom Cake',
-            pickupDate: '2026-12-26',
+            pickupDate: futureIstDate,
             pickupSlot: 'Evening (5 PM – 8 PM)',
             customCake: { occasion: 'Birthday', weightId: 'one', dietary: '100% Eggless', flavour: 'Truffle' },
             gpsLat: 16.754,
@@ -696,7 +699,7 @@ test('Attack 6 & 7: Double Tap (Customer & Parallel Staff Verification) + Lost R
           headers: { cookie: custCookie, 'idempotency-key': 'idem-lost-reply-42' },
           body: {
             orderMode: 'Custom Cake',
-            pickupDate: '2026-12-26',
+            pickupDate: futureIstDate,
             pickupSlot: 'Evening (5 PM – 8 PM)',
             customCake: { occasion: 'Birthday', weightId: 'one', dietary: '100% Eggless', flavour: 'Truffle' },
             gpsLat: 16.754,

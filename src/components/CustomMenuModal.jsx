@@ -9,11 +9,13 @@ import {
   MapPin,
   MessageCircle,
   Navigation,
+  PackageCheck,
   Phone,
   Plus,
   Search,
   ShoppingBag,
   Sparkles,
+  Users,
   X,
 } from 'lucide-react';
 import { FULL_MENU_DIRECTORY, STORE_INFO } from '../data/bakeryData';
@@ -106,6 +108,13 @@ export default function CustomMenuModal({
   const [cakeSubmitting, setCakeSubmitting] = useState(false);
   const [gps, setGps] = useState(null);
   const [gpsBusy, setGpsBusy] = useState(false);
+
+  // Bulk Party / College Snack Box Estimator
+  const [bulkEventName, setBulkEventName] = useState('');
+  const [bulkDate, setBulkDate] = useState(() => getIstTodayDateString());
+  const [bulkBoxType, setBulkBoxType] = useState('veg-puff-combo');
+  const [bulkGuests, setBulkGuests] = useState(30);
+  const [bulkEggless, setBulkEggless] = useState(true);
 
   const cakeZoneInfo = useMemo(
     () =>
@@ -400,10 +409,11 @@ export default function CustomMenuModal({
           </div>
 
           {/* Interactive Tab Bar */}
-          <div className="mt-4 flex gap-1.5 rounded-full bg-[var(--surface)] p-1.5">
+          <div className="mt-4 flex flex-wrap gap-1.5 rounded-[22px] bg-[var(--surface)] p-1.5 sm:rounded-full">
             {[
-              { id: 'menu', label: 'Counter Menu (Tap to Add)', icon: ListFilter },
-              { id: 'custom', label: 'Custom Cake Studio (₹700+)', icon: Cake },
+              { id: 'menu', label: 'Counter Menu', icon: ListFilter },
+              { id: 'custom', label: 'Custom Cakes', icon: Cake },
+              { id: 'bulk', label: 'College / Bulk Boxes', icon: PackageCheck },
             ].map((tab) => {
               const active = activeTab === tab.id;
               const Icon = tab.icon;
@@ -611,7 +621,7 @@ export default function CustomMenuModal({
                   </div>
                 )}
               </motion.div>
-            ) : (
+            ) : activeTab === 'custom' ? (
               <motion.div
                 key="tab-custom"
                 initial={prefersReduced ? {} : { opacity: 0, y: 10 }}
@@ -948,6 +958,142 @@ export default function CustomMenuModal({
                     </a>
                   </div>
                 )}
+              </motion.div>
+            ) : (
+              <motion.div
+                key="bulk-tab"
+                initial={prefersReduced ? { opacity: 0 } : { opacity: 0, y: 12 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={prefersReduced ? { opacity: 0 } : { opacity: 0, y: -12 }}
+                transition={{ duration: 0.25, ease: EASE_OUT }}
+                className="space-y-4"
+              >
+                <div className="rounded-[20px] bg-[var(--card)] p-4 soft-card-shadow">
+                  <div className="flex items-center gap-2">
+                    <Users className="h-4 w-4 text-[var(--accent)]" />
+                    <h3 className="font-display text-lg uppercase">
+                      College, Office &amp; Party Snack Box Estimator
+                    </h3>
+                  </div>
+                  <p className="mt-1 text-xs text-[var(--ink-muted)]">
+                    Planning a college fest, farewell, birthday party, or office tea break in
+                    Mahbubnagar? Get an instant estimate and send directly to the counter.
+                  </p>
+
+                  <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-1 block text-xs font-bold">Box Type</label>
+                      <select
+                        value={bulkBoxType}
+                        onChange={(e) => setBulkBoxType(e.target.value)}
+                        className="min-h-[44px] w-full rounded-[14px] bg-[var(--surface)] px-3 text-xs font-bold"
+                      >
+                        <option value="veg-puff-combo">Veg Puff + Pastry Snack Box (~₹65/box)</option>
+                        <option value="chicken-roll-box">Chicken Tikka Roll + Mojito (~₹95/box)</option>
+                        <option value="dessert-jar-box">Premium Kunafa / Velvet Jar Box (~₹150/jar)</option>
+                        <option value="party-cake-platter">2 Kg Party Cake + 25 Pastries (~₹2,400 pack)</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="mb-1 block text-xs font-bold">
+                        Number of Boxes / Guests ({bulkGuests})
+                      </label>
+                      <div className="flex flex-wrap gap-1.5">
+                        {[20, 30, 50, 100, 150].map((qty) => (
+                          <button
+                            key={qty}
+                            type="button"
+                            onClick={() => setBulkGuests(qty)}
+                            className={`min-h-[38px] rounded-full px-3 text-xs font-extrabold ${
+                              bulkGuests === qty
+                                ? 'bg-[#0E0C0E] text-[#F2B400]'
+                                : 'bg-[var(--surface)] text-[var(--ink)]'
+                            }`}
+                          >
+                            {qty}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="mb-1 block text-xs font-bold">Event / College Name</label>
+                      <input
+                        type="text"
+                        maxLength={80}
+                        value={bulkEventName}
+                        onChange={(e) => setBulkEventName(e.target.value)}
+                        placeholder="e.g. MBNR Degree College Farewell"
+                        className="min-h-[44px] w-full rounded-[14px] bg-[var(--surface)] px-3.5 text-xs font-bold"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="mb-1 block text-xs font-bold">Event Date</label>
+                      <input
+                        type="date"
+                        min={getIstTodayDateString()}
+                        value={bulkDate}
+                        onChange={(e) => setBulkDate(e.target.value)}
+                        className="min-h-[44px] w-full rounded-[14px] bg-[var(--surface)] px-3.5 text-xs font-bold"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="mt-3 flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setBulkEggless((v) => !v)}
+                      className={`min-h-[38px] rounded-full px-4 text-xs font-extrabold ${
+                        bulkEggless ? 'bg-emerald-600 text-white' : 'bg-[var(--surface)] text-[var(--ink)]'
+                      }`}
+                    >
+                      {bulkEggless ? '100% Eggless Preference ✓' : 'Mixed / Classic Allowed'}
+                    </button>
+                  </div>
+                </div>
+
+                {(() => {
+                  const unitMap = {
+                    'veg-puff-combo': { label: 'Veg Puff + Pastry Snack Box', rate: 65, isFlat: false },
+                    'chicken-roll-box': { label: 'Chicken Tikka Roll + Mojito Box', rate: 95, isFlat: false },
+                    'dessert-jar-box': { label: 'Premium Kunafa / Velvet Jar Box', rate: 150, isFlat: false },
+                    'party-cake-platter': { label: '2 Kg Party Cake + 25 Pastries Pack', rate: 2400, isFlat: true },
+                  };
+                  const chosen = unitMap[bulkBoxType] || unitMap['veg-puff-combo'];
+                  const estTotal = chosen.isFlat
+                    ? chosen.rate * Math.max(1, Math.round(bulkGuests / 25))
+                    : chosen.rate * bulkGuests;
+                  const meta = resolveStoreMeta(storeSettings);
+                  const bulkMsg = `Hi INDIAN BAKERY! Bulk / Function Quote Request:\nEvent: ${
+                    bulkEventName.trim() || 'Party / Function'
+                  }\nDate: ${bulkDate}\nSelection: ${chosen.label}\nQuantity: ${bulkGuests} guests/boxes\nDietary: ${
+                    bulkEggless ? '100% Eggless' : 'Classic / Mixed'
+                  }\nRough Web Estimate: ₹${estTotal}\n\nPlease confirm bulk discount & counter pickup time!`;
+                  return (
+                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-[22px] bg-[#17120F] p-5 text-white shadow-xl">
+                      <div>
+                        <p className="text-[11px] font-bold text-white/70 uppercase">
+                          Estimated Bulk Order Value
+                        </p>
+                        <p className="font-display text-3xl text-[#F2B400]">~₹{estTotal}</p>
+                        <p className="text-[11px] text-white/75">
+                          Final discounted party rate confirmed directly at counter.
+                        </p>
+                      </div>
+                      <a
+                        href={`https://wa.me/${meta.whatsappNumber}?text=${encodeURIComponent(bulkMsg)}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex min-h-[48px] items-center gap-2 rounded-full bg-emerald-600 px-5 text-xs font-extrabold text-white shadow-lg"
+                      >
+                        <MessageCircle className="h-4 w-4" />
+                        <span>Request Bulk Rate on WhatsApp</span>
+                      </a>
+                    </div>
+                  );
+                })()}
               </motion.div>
             )}
           </AnimatePresence>

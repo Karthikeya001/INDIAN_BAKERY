@@ -9,6 +9,7 @@ import {
 } from './_menuCatalog.js';
 import { buildServerUpiQr, normalizeUtr } from './_payments.js';
 import { sendPushNotificationToApps } from './_push.js';
+import { buildGoogleWalletSaveUrl, isGoogleWalletConfigured } from './_wallet.js';
 import { verifyTableToken } from './_session.js';
 import {
   evaluateZoneRules,
@@ -162,13 +163,33 @@ export default async function handler(req, res) {
       const completedVisits = Array.isArray(completedRows) ? completedRows.length : 0;
       const targetVisits = Math.max(2, Number(settings?.loyalty_target_visits || 5));
       const progressInCycle = completedVisits === 0 ? 0 : completedVisits % targetVisits || targetVisits;
+      const rewardText = settings?.loyalty_reward_text || 'Free Pastry of your choice at the Counter';
+      const reqHost = req.headers?.host || 'indianbakery-eta.vercel.app';
+      const reqOrigin = reqHost.includes('localhost') ? `http://${reqHost}` : `https://${reqHost}`;
+      const walletConfigured = isGoogleWalletConfigured();
+      const walletSaveUrl =
+        Boolean(settings?.loyalty_enabled) && walletConfigured
+          ? buildGoogleWalletSaveUrl({
+              customerSub: user.sub,
+              customerName: user.name,
+              completedVisits,
+              targetVisits,
+              rewardText,
+              shopName: settings?.shop_name || 'INDIAN BAKERY',
+              shopLat: settings?.shop_lat,
+              shopLng: settings?.shop_lng,
+              origin: reqOrigin,
+            })
+          : '';
       loyalty = {
         enabled: Boolean(settings?.loyalty_enabled),
         targetVisits,
-        rewardText: settings?.loyalty_reward_text || 'Free Pastry of your choice at the Counter',
+        rewardText,
         completedVisits,
         progressInCycle,
         rewardReady: Boolean(settings?.loyalty_enabled) && completedVisits > 0 && completedVisits % targetVisits === 0,
+        walletConfigured,
+        walletSaveUrl,
       };
       if (custRow) {
         customerProfile = {

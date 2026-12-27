@@ -349,7 +349,29 @@ export default async function handler(req, res) {
             manual_open_override: settings.manual_open_override,
             delivery_enabled: settings.delivery_enabled,
             last_counter_heartbeat_at: settings.last_counter_heartbeat_at,
+            fresh_batch_label: settings.fresh_batch_label || '',
+            fresh_batch_until: settings.fresh_batch_until || null,
           };
+
+      const todayMmdd = todayIst.slice(5); // MM-DD
+      let todaysBirthdays = [];
+      try {
+        const { data: bdRows } = await sb
+          .from('customers')
+          .select('sub, name, phone, birthday_mmdd, birthday_opt_in, is_blocked')
+          .eq('birthday_opt_in', true)
+          .eq('is_blocked', false);
+        todaysBirthdays = (bdRows || [])
+          .filter((r) => String(r.birthday_mmdd || '').trim() === todayMmdd)
+          .map((r) => ({
+            sub: r.sub,
+            name: r.name,
+            phone: r.phone || '',
+            birthday_mmdd: r.birthday_mmdd,
+          }));
+      } catch {
+        todaysBirthdays = [];
+      }
 
       return res.status(200).json({
         supabaseConfigured: true,
@@ -373,6 +395,7 @@ export default async function handler(req, res) {
         status,
         orders: safeOrders,
         customers,
+        todaysBirthdays,
         feedback,
         offers,
         activityLog,
@@ -415,6 +438,7 @@ export default async function handler(req, res) {
       'heartbeat',
       'subscribe_push',
       'unsubscribe_push',
+      'set_fresh_batch',
       'update_order',
       'verify_upi_payment',
       'reject_upi_payment',
@@ -1101,6 +1125,36 @@ export default async function handler(req, res) {
       return res.status(200).json({ updatedCount: itemIds.length });
     }
 
+    if (action === 'set_fresh_batch') {
+      const label = String(body.label || '').trim().slice(0, 80);
+      const mins = Math.max(0, Math.min(180, Math.round(Number(body.minutes || 0))));
+      const untilIso = label && mins > 0 ? new Date(Date.now() + mins * 60000).toISOString() : null;
+      const { data: updatedSettings, error: fbErr } = await sb
+        .from('bakery_settings')
+        .update({
+          fresh_batch_label: untilIso ? label : '',
+          fresh_batch_until: untilIso,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', 1)
+        .select()
+        .single();
+      if (fbErr) {
+        return res.status(400).json({
+          error: 'Could not update fresh-batch timer. Ensure supabase_upgrade_v12.sql has been run.',
+        });
+      }
+      await logAdminActivity(sb, {
+        actor,
+        actionType: 'set_fresh_batch',
+        targetId: 'fresh_batch',
+        oldValues: null,
+        newValues: { label: updatedSettings.fresh_batch_label, until: updatedSettings.fresh_batch_until },
+        summary: untilIso ? `Batch alert: ${label} (${mins}m)` : 'Cleared fresh-batch alert',
+      });
+      return res.status(200).json({ settings: updatedSettings });
+    }
+
     // All remaining actions require Owner role strictly
     if (!isOwner) {
       return res.status(403).json({ error: 'Forbidden: Only the Owner can perform this action.' });
@@ -1409,6 +1463,30 @@ export default async function handler(req, res) {
         summary: `Logged out all devices (lost phone) for ${email}`,
       });
       return res.status(200).json({ ok: true, email, tokenVersion: result.tokenVersion });
+    }
+
+    if (action === 'send_customer_push') {
+      const title = String(body.title || '').trim().slice(0, 80);
+      const pushBody = String(body.body || '').trim().slice(0, 180);
+      if (title.length < 3 || pushBody.length < 4) {
+        return res.status(400).json({ error: 'Enter a clear title and message for the customer alert.' });
+      }
+      const delivery = await sendPushNotificationToApps(sb, {
+        appKinds: ['customer'],
+        title,
+        body: pushBody,
+        url: '/',
+        tag: `ib-offer-${Date.now()}`,
+      });
+      await logAdminActivity(sb, {
+        actor,
+        actionType: 'send_customer_push',
+        targetId: 'customer_push',
+        oldValues: null,
+        newValues: { title, sent: delivery?.sent || 0 },
+        summary: `Sent offer notification "${title}" (${delivery?.sent || 0} device(s))`,
+      });
+      return res.status(200).json({ ok: true, delivery });
     }
 
     if (action === 'acknowledge_alert') {

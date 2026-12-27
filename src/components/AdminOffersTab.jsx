@@ -16,6 +16,8 @@ export default function AdminOffersTab({ offers = [], savingKey, onRunAction }) 
   const [editor, setEditor] = useState(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState('');
   const [formErr, setFormErr] = useState('');
+  const [pushTitle, setPushTitle] = useState('Fresh Evening Batch at Indian Bakery!');
+  const [pushMsg, setPushMsg] = useState('Hot puffs, rolls & pastries fresh from the oven now.');
 
   const openCreate = (kind) => {
     setFormErr('');
@@ -115,6 +117,49 @@ export default function AdminOffersTab({ offers = [], savingKey, onRunAction }) 
           >
             <Plus className="h-4 w-4" />
             <span>+ Combo</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Free Phone Push Notification Broadcast to Subscribed Customers */}
+      <div className="rounded-[22px] bg-[#17120F] p-4 text-white shadow-lg">
+        <p className="text-[11px] font-extrabold text-[#F2B400] uppercase">
+          Free Customer Phone Notification (No Per-Message Fee)
+        </p>
+        <p className="mt-0.5 text-xs text-white/75">
+          Send an instant notification to customers who tapped &ldquo;Allow Offers&rdquo; on their phone.
+        </p>
+        <div className="mt-3 grid gap-2 sm:grid-cols-5">
+          <input
+            type="text"
+            maxLength={80}
+            value={pushTitle}
+            onChange={(e) => setPushTitle(e.target.value)}
+            placeholder="Notification title..."
+            className="min-h-[42px] rounded-[12px] bg-white/10 px-3 text-xs font-bold text-white placeholder:text-white/50 sm:col-span-2"
+          />
+          <input
+            type="text"
+            maxLength={180}
+            value={pushMsg}
+            onChange={(e) => setPushMsg(e.target.value)}
+            placeholder="Offer message..."
+            className="min-h-[42px] rounded-[12px] bg-white/10 px-3 text-xs font-bold text-white placeholder:text-white/50 sm:col-span-2"
+          />
+          <button
+            type="button"
+            disabled={savingKey === 'send_customer_push'}
+            onClick={() =>
+              onRunAction(
+                { action: 'send_customer_push', title: pushTitle, body: pushMsg },
+                'Sent offer notification to subscribed customer phones!',
+                null,
+                'send_customer_push'
+              )
+            }
+            className="min-h-[42px] rounded-full bg-[#F2B400] px-4 text-xs font-extrabold text-[#17120F] disabled:opacity-50"
+          >
+            {savingKey === 'send_customer_push' ? 'Sending...' : 'Send Push'}
           </button>
         </div>
       </div>
