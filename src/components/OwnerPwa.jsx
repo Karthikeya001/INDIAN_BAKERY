@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
+  Award,
   Bell,
   BellRing,
   CheckCircle2,
@@ -15,7 +16,6 @@ import {
   Settings,
   ShoppingBag,
   Smartphone,
-  Truck,
   WifiOff,
 } from 'lucide-react';
 import { registerAppServiceWorker, subscribeDevicePush } from '../utils/pwaInstall';
@@ -34,6 +34,8 @@ export default function OwnerPwa({
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
+  const [saveNotice, setSaveNotice] = useState('');
+  const [needsFreshAuth, setNeedsFreshAuth] = useState(false);
   const [tab, setTab] = useState('overview'); // 'overview' | 'orders' | 'menu' | 'settings'
   const [orderFilter, setOrderFilter] = useState('all');
   const [savingId, setSavingId] = useState('');
@@ -83,8 +85,8 @@ export default function OwnerPwa({
           whatsappNumber: json.settings.whatsapp_number || '919666669169',
           phoneDisplay: json.settings.phone_display || '096666 69169',
           manualOpenOverride: json.settings.manual_open_override || 'auto',
-          deliveryEnabled: Boolean(json.settings.delivery_enabled),
-          codRadiusKm: String(json.settings.cod_radius_km ?? 5),
+          deliveryEnabled: false,
+          codRadiusKm: String(json.settings.cod_radius_km ?? 0.5),
           prepayRadiusKm: String(json.settings.prepay_radius_km ?? 15),
           shopLat: String(json.settings.shop_lat ?? 16.753488),
           shopLng: String(json.settings.shop_lng ?? 78.022172),
@@ -92,6 +94,14 @@ export default function OwnerPwa({
           upiName: json.settings.upi_name || 'INDIAN BAKERY',
           fssaiNumber: json.settings.fssai_number || '',
           customCakeAdvancePct: String(json.settings.custom_cake_advance_pct ?? 50),
+          loyaltyEnabled: Boolean(json.settings.loyalty_enabled),
+          loyaltyTargetVisits: String(json.settings.loyalty_target_visits ?? 5),
+          loyaltyRewardText:
+            json.settings.loyalty_reward_text || 'Free Pastry of your choice at the Counter',
+          googleReviewUrl: json.settings.google_review_url || '',
+          googleReviewHeadline:
+            json.settings.google_review_headline ||
+            'Loved our bakes at Indian Bakery? Scan to share an honest Google Review!',
         });
       }
     } catch {
@@ -143,9 +153,11 @@ export default function OwnerPwa({
     return () => clearInterval(pollId);
   }, [isOwner]);
 
-  const runAction = async (payload, _msg, _undo, customKey) => {
+  const runAction = async (payload, successMsg, _undo, customKey) => {
     setSavingId(customKey || payload.orderId || payload.itemId || 'owner');
     setErr('');
+    setSaveNotice('');
+    setNeedsFreshAuth(false);
     try {
       const res = await fetch('/api/admin', {
         method: 'POST',
@@ -155,10 +167,20 @@ export default function OwnerPwa({
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setErr(json.error || 'Owner action failed on server.');
+        if (json.requiresFreshAuth) {
+          setNeedsFreshAuth(true);
+          setErr('SECURITY CHECK: Re-verify your Google sign-in below (within 5 minutes) to change WhatsApp, Phone, or UPI ID.');
+          if (window.google?.accounts?.id) {
+            window.google.accounts.id.prompt();
+          }
+        } else {
+          setErr(json.error || 'Owner action failed on server.');
+        }
         return false;
       }
       await fetchSnapshot();
+      setSaveNotice(successMsg || 'Saved changes live!');
+      setTimeout(() => setSaveNotice(''), 3200);
       return true;
     } catch {
       setErr('Network error saving change.');
@@ -299,7 +321,7 @@ export default function OwnerPwa({
   }
 
   const shopManualOpen = data?.settings?.manual_open_override !== 'closed';
-  const deliveryOn = Boolean(data?.settings?.delivery_enabled);
+  const loyaltyOn = Boolean(data?.settings?.loyalty_enabled);
   const waSummaryUrl = closingRes?.summary?.whatsappText
     ? `https://wa.me/${String(data?.settings?.whatsapp_number || '919666669169').replace(/\D/g, '')}?text=${encodeURIComponent(closingRes.summary.whatsappText)}`
     : '';
@@ -443,6 +465,21 @@ export default function OwnerPwa({
           </div>
         )}
 
+        {saveNotice && (
+          <div
+            role="status"
+            className="mb-3 flex items-center justify-between gap-3 rounded-[18px] bg-emerald-600 px-4 py-3 text-xs font-extrabold text-white shadow"
+          >
+            <span className="inline-flex items-center gap-2">
+              <CheckCircle2 className="h-4 w-4" />
+              {saveNotice}
+            </span>
+            <button type="button" onClick={() => setSaveNotice('')} className="underline">
+              OK
+            </button>
+          </div>
+        )}
+
         {err && (
           <div
             role="alert"
@@ -534,34 +571,39 @@ export default function OwnerPwa({
                 <div className="flex items-center gap-3">
                   <span
                     className={`flex h-11 w-11 items-center justify-center rounded-full ${
-                      deliveryOn ? 'bg-emerald-600 text-white' : 'bg-amber-500 text-[#17120F]'
+                      loyaltyOn ? 'bg-emerald-600 text-white' : 'bg-amber-500 text-[#17120F]'
                     }`}
                   >
-                    <Truck className="h-5 w-5" />
+                    <Award className="h-5 w-5" />
                   </span>
                   <div>
                     <p className="text-sm font-extrabold">
-                      Delivery {deliveryOn ? 'ON' : 'OFF'}
+                      Loyalty Card {loyaltyOn ? 'ON' : 'OFF'}
                     </p>
-                    <p className="text-[11px] text-[#665B54]">10:00 AM – 9:00 PM IST</p>
+                    <p className="text-[11px] text-[#665B54]">
+                      Dine-In &amp; Counter Stamp Card
+                    </p>
                   </div>
                 </div>
                 <button
                   type="button"
                   disabled={Boolean(savingId)}
                   onClick={() =>
-                    runAction({
-                      action: 'update_settings',
-                      deliveryEnabled: !deliveryOn,
-                    })
+                    runAction(
+                      {
+                        action: 'update_settings',
+                        loyaltyEnabled: !loyaltyOn,
+                      },
+                      loyaltyOn ? 'Loyalty Card turned OFF' : 'Loyalty Card turned ON live!'
+                    )
                   }
                   className={`min-h-[44px] rounded-full px-4 text-xs font-extrabold ${
-                    deliveryOn
-                      ? 'bg-amber-50 text-amber-900 ring-1 ring-amber-300'
+                    loyaltyOn
+                      ? 'bg-red-50 text-red-700 ring-1 ring-red-200'
                       : 'bg-emerald-600 text-white'
                   }`}
                 >
-                  {deliveryOn ? 'Turn OFF' : 'Turn ON'}
+                  {loyaltyOn ? 'Turn OFF' : 'Turn ON'}
                 </button>
               </div>
             </section>
@@ -712,6 +754,17 @@ export default function OwnerPwa({
             savingKey={savingId}
             onRunAction={runAction}
             onError={(m) => setErr(m)}
+            saveError={err}
+            requiresFreshAuth={needsFreshAuth}
+            onClearError={() => {
+              setErr('');
+              setNeedsFreshAuth(false);
+            }}
+            onAuthChange={(nextUser) => {
+              onAuthChange(nextUser);
+              setErr('');
+              setNeedsFreshAuth(false);
+            }}
           />
         )}
       </main>

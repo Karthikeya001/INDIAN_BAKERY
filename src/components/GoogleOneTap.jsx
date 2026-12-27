@@ -7,14 +7,14 @@ const GOOGLE_CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID || '';
  * Google One Tap Sign-In backed by server-verified HttpOnly signed cookies (/api/auth/*).
  * Always visible in the header (desktop + mobile) with clear signed-in indicator.
  */
-export default function GoogleOneTap({ user, onAuthChange, promptEnabled = true, onOpenAdmin }) {
+export default function GoogleOneTap({ user, onAuthChange, promptEnabled = true, onOpenAdmin, reauthMode = false }) {
   const buttonRef = useRef(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [statusError, setStatusError] = useState('');
   const [signingIn, setSigningIn] = useState(false);
 
   useEffect(() => {
-    if (!GOOGLE_CLIENT_ID || user) return;
+    if (!GOOGLE_CLIENT_ID || (user && !reauthMode)) return;
 
     let cancelled = false;
 
@@ -88,7 +88,7 @@ export default function GoogleOneTap({ user, onAuthChange, promptEnabled = true,
     return () => {
       cancelled = true;
     };
-  }, [user, onAuthChange, promptEnabled]);
+  }, [user, onAuthChange, promptEnabled, reauthMode]);
 
   const handleSignOut = async () => {
     setMenuOpen(false);
@@ -107,7 +107,7 @@ export default function GoogleOneTap({ user, onAuthChange, promptEnabled = true,
     return null;
   }
 
-  if (user) {
+  if (user && !reauthMode) {
     return (
       <div className="relative">
         <button

@@ -21,6 +21,7 @@ import {
 import { requestCustomerLocation } from '../utils/location';
 import { EASE_OUT } from '../utils/motion';
 import AdminQrStudio from './AdminQrStudio';
+import GoogleOneTap from './GoogleOneTap';
 
 function RadiusVisualizerMap({ shopLat, shopLng, codRadiusKm, prepayRadiusKm, orders = [] }) {
   const maxR = Math.max(2, Number(prepayRadiusKm) || 15);
@@ -147,10 +148,15 @@ export default function AdminSettingsTab({
   savingKey,
   onRunAction,
   onError,
+  saveError = '',
+  requiresFreshAuth = false,
+  onClearError = null,
+  onAuthChange = null,
 }) {
   const prefersReduced = useReducedMotion();
   const [confirmStep, setConfirmStep] = useState(0); // 0 = closed, 1 = first check, 2 = final check
   const [noChangesHint, setNoChangesHint] = useState(false);
+  const [inlineSavedOk, setInlineSavedOk] = useState('');
   const [staffEmail, setStaffEmail] = useState('');
   const [staffName, setStaffName] = useState('');
   const [exportingBackup, setExportingBackup] = useState(false);
@@ -210,15 +216,19 @@ export default function AdminSettingsTab({
   const loyaltyTargetNum = Number(settingsForm?.loyaltyTargetVisits ?? 5);
   const loyaltyValid = Number.isInteger(loyaltyTargetNum) && loyaltyTargetNum >= 2 && loyaltyTargetNum <= 20;
 
+  const blockingReasons = [
+    !waValid && 'WhatsApp number must be a 10-digit Indian mobile number',
+    !phoneValid && 'Call Phone Display must have 10–13 digits',
+    !nameValid && 'Bakery Display Name is required',
+    !radiusValid && 'In-Shop Counter GPS Radius must be between 0.2 and 5 km',
+    !loyaltyValid && 'Loyalty Visits Needed must be a whole number from 2 to 20',
+    !upiValid && 'UPI ID format looks invalid (example: name@ybl)',
+    !fssaiValid && 'FSSAI number must be 14 digits (or leave blank)',
+  ].filter(Boolean);
+
   const canSubmit =
     Boolean(settingsForm) &&
-    upiValid &&
-    fssaiValid &&
-    waValid &&
-    phoneValid &&
-    nameValid &&
-    radiusValid &&
-    loyaltyValid &&
+    blockingReasons.length === 0 &&
     savingKey !== 'settings';
 
   // Build exact Before -> After diff list so owner confirms twice before pushing live
@@ -345,7 +355,9 @@ export default function AdminSettingsTab({
 
   const executeConfirmedSave = async () => {
     setConfirmStep(0);
-    await onRunAction(
+    setInlineSavedOk('');
+    if (onClearError) onClearError();
+    const ok = await onRunAction(
       {
         action: 'update_settings',
         shopName: settingsForm.shopName.trim(),
@@ -358,7 +370,7 @@ export default function AdminSettingsTab({
         whatsappNumber: cleanWa,
         phoneDisplay: settingsForm.phoneDisplay.trim(),
         manualOpenOverride: settingsForm.manualOpenOverride,
-        deliveryEnabled: settingsForm.deliveryEnabled,
+        deliveryEnabled: false,
         codRadiusKm: codNum,
         prepayRadiusKm: Math.max(codNum, Number(settingsForm.prepayRadiusKm || 15)),
         shopLat: Number(settingsForm.shopLat),
@@ -377,6 +389,10 @@ export default function AdminSettingsTab({
       null,
       'settings'
     );
+    if (ok) {
+      setInlineSavedOk('Settings saved live on server!');
+      setTimeout(() => setInlineSavedOk(''), 3500);
+    }
   };
 
   return (
@@ -758,6 +774,46 @@ export default function AdminSettingsTab({
           <p className="rounded-[14px] bg-amber-100 px-4 py-2.5 text-xs font-bold text-amber-900">
             No settings were changed yet. Edit any field above, then save.
           </p>
+        )}
+
+        {blockingReasons.length > 0 && (
+          <div className="rounded-[16px] border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-900">
+            <p className="font-extrabold">Fix before saving:</p>
+            <ul className="mt-1 list-disc pl-4 font-semibold">
+              {blockingReasons.map((r) => (
+                <li key={r}>{r}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        {inlineSavedOk && (
+          <p className="flex items-center gap-2 rounded-[16px] bg-emerald-600 px-4 py-3 text-xs font-extrabold text-white shadow">
+            <CheckCircle2 className="h-4 w-4 shrink-0" />
+            <span>{inlineSavedOk}</span>
+          </p>
+        )}
+
+        {saveError && (
+          <div
+            role="alert"
+            className="space-y-2.5 rounded-[18px] border border-red-300 bg-red-50 px-4 py-3.5 text-xs text-red-900 shadow-sm"
+          >
+            <p className="font-extrabold">{saveError}</p>
+            {requiresFreshAuth && onAuthChange && (
+              <div className="flex flex-wrap items-center gap-3 rounded-[14px] bg-white p-3 ring-1 ring-red-200">
+                <span className="font-bold text-[#17120F]">
+                  Tap Google Sign-In once to verify your Owner identity, then click Review &amp; Save again:
+                </span>
+                <GoogleOneTap
+                  user={null}
+                  reauthMode={true}
+                  promptEnabled={false}
+                  onAuthChange={onAuthChange}
+                />
+              </div>
+            )}
+          </div>
         )}
 
         <div className="flex flex-wrap items-center justify-between gap-3">

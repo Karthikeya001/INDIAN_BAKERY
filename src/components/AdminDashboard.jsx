@@ -59,6 +59,7 @@ export default function AdminDashboard({
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
+  const [needsFreshAuth, setNeedsFreshAuth] = useState(false);
   const [orderFilter, setOrderFilter] = useState('all');
   const [savingId, setSavingId] = useState('');
   const [settingsForm, setSettingsForm] = useState(null);
@@ -256,6 +257,7 @@ export default function AdminDashboard({
     setSaveState('saving');
     setSaveMessage('Saving to counter...');
     setErr('');
+    setNeedsFreshAuth(false);
     try {
       const res = await fetch('/api/admin', {
         method: 'POST',
@@ -268,11 +270,13 @@ export default function AdminDashboard({
         setSaveState('failed');
         setSaveMessage('Save failed');
         if (json.requiresFreshAuth) {
-          setErr('SECURITY CHECK: Sign in again with Google (within 5 minutes) to change your UPI ID.');
+          setNeedsFreshAuth(true);
+          setErr('SECURITY CHECK: Re-verify your Google account below (signed in > 5 mins ago) to change UPI ID, WhatsApp, or Phone.');
           if (window.google?.accounts?.id) {
             window.google.accounts.id.prompt();
           }
         } else {
+          setNeedsFreshAuth(false);
           setErr(json.error || 'Action failed on server');
         }
         return false;
@@ -729,6 +733,17 @@ export default function AdminDashboard({
             savingKey={savingId}
             onRunAction={runAction}
             onError={(msg) => setErr(msg)}
+            saveError={err}
+            requiresFreshAuth={needsFreshAuth}
+            onClearError={() => {
+              setErr('');
+              setNeedsFreshAuth(false);
+            }}
+            onAuthChange={(nextUser) => {
+              onAuthChange(nextUser);
+              setErr('');
+              setNeedsFreshAuth(false);
+            }}
           />
         )}
           </div>
