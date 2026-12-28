@@ -27,8 +27,10 @@ import {
   clearPendingOrderAttempt,
   loadCheckoutDraft,
   loadPendingOrderAttempt,
+  loadSavedCustomerProfile,
   saveCheckoutDraft,
   savePendingOrderAttempt,
+  saveSavedCustomerProfile,
 } from '../utils/checkoutStorage';
 import { computeClientZone, requestCustomerLocation } from '../utils/location';
 import { EASE_OUT, PRESS_TAP } from '../utils/motion';
@@ -75,6 +77,7 @@ export default function BundleBuilderModal({
   onProceedToOrder,
 }) {
   const prefersReduced = useReducedMotion();
+  const savedProfile = useMemo(() => loadSavedCustomerProfile() || {}, []);
   const initialDraft = useMemo(() => loadCheckoutDraft('tray') || {}, []);
   const initialPending = useMemo(() => loadPendingOrderAttempt('tray'), []);
 
@@ -87,8 +90,15 @@ export default function BundleBuilderModal({
     if (tableQrCode) return 'Dine-In';
     return initialDraft.orderMode === 'Dine-In' ? 'Dine-In' : 'Counter Pickup';
   });
-  const [customerName, setCustomerName] = useState(initialDraft.customerName || user?.name || '');
-  const [customerPhone, setCustomerPhone] = useState(initialDraft.customerPhone || '');
+  const [customerName, setCustomerName] = useState(
+    initialDraft.customerName || savedProfile.name || user?.name || ''
+  );
+  const [customerPhone, setCustomerPhone] = useState(
+    initialDraft.customerPhone || savedProfile.phone || ''
+  );
+  const [editingContact, setEditingContact] = useState(
+    () => !((savedProfile.name || user?.name) && /^\d{10}$/.test(savedProfile.phone || ''))
+  );
   const [tableNumber, setTableNumber] = useState(
     tableQrCode
       ? tableQrCode === 'COUNTER'
@@ -334,6 +344,8 @@ export default function BundleBuilderModal({
         setFormError(data.error || 'Could not place order. Please check your details.');
         return;
       }
+
+      saveSavedCustomerProfile({ name: cleanName, phone: digitsPhone });
 
       if (data.order.payment_method === 'UPI_UTR') {
         setPendingUpiOrder(data.order);
@@ -1151,50 +1163,72 @@ export default function BundleBuilderModal({
                 </div>
 
                 <div className="space-y-3 rounded-[22px] bg-[var(--card)] p-4 soft-card-shadow">
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <div>
-                      <label htmlFor="order-name" className="mb-1 block text-[11px] font-bold">
-                        Your Name *
-                      </label>
-                      <input
-                        id="order-name"
-                        type="text"
-                        maxLength={60}
-                        value={customerName}
-                        onChange={(e) => setCustomerName(e.target.value)}
-                        placeholder="Full name"
-                        className="min-h-[46px] w-full rounded-[14px] bg-[var(--surface)] px-3.5 text-sm font-semibold text-[var(--ink)]"
-                      />
+                  {!editingContact &&
+                  customerName.trim().length >= 2 &&
+                  /^\d{10}$/.test(customerPhone.replace(/\D/g, '').slice(-10)) ? (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-[16px] bg-[var(--surface)] px-4 py-3">
+                      <div>
+                        <p className="text-[10px] font-extrabold tracking-wider text-emerald-700 uppercase">
+                          Saved Guest Details ✓
+                        </p>
+                        <p className="text-sm font-extrabold text-[var(--ink)]">
+                          {customerName} · {customerPhone.replace(/\D/g, '').slice(-10)}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setEditingContact(true)}
+                        className="rounded-full bg-white px-3 py-1.5 text-xs font-extrabold text-[#17120F] shadow-sm ring-1 ring-black/10"
+                      >
+                        Edit
+                      </button>
                     </div>
-                    <div>
-                      <label htmlFor="order-phone" className="mb-1 block text-[11px] font-bold">
-                        Mobile Number (10 digits) *
-                      </label>
-                      <input
-                        id="order-phone"
-                        type="tel"
-                        inputMode="numeric"
-                        maxLength={14}
-                        value={customerPhone}
-                        onChange={(e) => setCustomerPhone(e.target.value)}
-                        placeholder="e.g. 9848012345"
-                        className="min-h-[46px] w-full rounded-[14px] bg-[var(--surface)] px-3.5 text-sm font-semibold text-[var(--ink)]"
-                      />
+                  ) : (
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <div>
+                        <label htmlFor="order-name" className="mb-1 block text-[11px] font-bold">
+                          Your Name *
+                        </label>
+                        <input
+                          id="order-name"
+                          type="text"
+                          maxLength={60}
+                          value={customerName}
+                          onChange={(e) => setCustomerName(e.target.value)}
+                          placeholder="Full name"
+                          className="min-h-[46px] w-full rounded-[14px] bg-[var(--surface)] px-3.5 text-sm font-semibold text-[var(--ink)]"
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor="order-phone" className="mb-1 block text-[11px] font-bold">
+                          Mobile Number (10 digits) *
+                        </label>
+                        <input
+                          id="order-phone"
+                          type="tel"
+                          inputMode="numeric"
+                          maxLength={14}
+                          value={customerPhone}
+                          onChange={(e) => setCustomerPhone(e.target.value)}
+                          placeholder="e.g. 9848012345"
+                          className="min-h-[46px] w-full rounded-[14px] bg-[var(--surface)] px-3.5 text-sm font-semibold text-[var(--ink)]"
+                        />
+                      </div>
                     </div>
-                    <div className="sm:col-span-2">
-                      <label htmlFor="order-note" className="mb-1 block text-[11px] font-bold">
-                        Special Request (Optional — Eggless, Less Spicy, Extra Plates)
-                      </label>
-                      <input
-                        id="order-note"
-                        type="text"
-                        maxLength={160}
-                        value={orderNote}
-                        onChange={(e) => setOrderNote(e.target.value)}
-                        placeholder="e.g. 100% eggless, less spicy"
-                        className="min-h-[44px] w-full rounded-[14px] bg-[var(--surface)] px-3.5 text-sm font-semibold text-[var(--ink)]"
-                      />
-                    </div>
+                  )}
+                  <div>
+                    <label htmlFor="order-note" className="mb-1 block text-[11px] font-bold">
+                      Special Request (Optional — Eggless, Less Spicy, Extra Plates)
+                    </label>
+                    <input
+                      id="order-note"
+                      type="text"
+                      maxLength={160}
+                      value={orderNote}
+                      onChange={(e) => setOrderNote(e.target.value)}
+                      placeholder="e.g. 100% eggless, less spicy"
+                      className="min-h-[44px] w-full rounded-[14px] bg-[var(--surface)] px-3.5 text-sm font-semibold text-[var(--ink)]"
+                    />
                   </div>
                 </div>
 

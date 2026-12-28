@@ -24,8 +24,10 @@ import {
   clearPendingOrderAttempt,
   loadCheckoutDraft,
   loadPendingOrderAttempt,
+  loadSavedCustomerProfile,
   saveCheckoutDraft,
   savePendingOrderAttempt,
+  saveSavedCustomerProfile,
 } from '../utils/checkoutStorage';
 import { computeClientZone, requestCustomerLocation } from '../utils/location';
 import { EASE_OUT, PRESS_TAP, SPRING_POP } from '../utils/motion';
@@ -110,6 +112,7 @@ export default function CustomMenuModal({
   onClose,
 }) {
   const prefersReduced = useReducedMotion();
+  const savedProfile = useMemo(() => loadSavedCustomerProfile() || {}, []);
   const initialCakeDraft = useMemo(() => loadCheckoutDraft('custom_cake') || {}, []);
   const initialPendingCake = useMemo(() => loadPendingOrderAttempt('custom_cake'), []);
 
@@ -152,7 +155,12 @@ export default function CustomMenuModal({
     return CAKE_SLOTS.some((s) => s.label === savedSlot) ? savedSlot : 'Evening (5 PM – 8 PM)';
   });
   const [cakeFlightPhase, setCakeFlightPhase] = useState('idle'); // 'idle' | 'sending' | 'sent'
-  const [customerPhone, setCustomerPhone] = useState(initialCakeDraft.customerPhone || '');
+  const [customerPhone, setCustomerPhone] = useState(
+    initialCakeDraft.customerPhone || savedProfile.phone || ''
+  );
+  const [editingCakePhone, setEditingCakePhone] = useState(
+    () => !/^\d{10}$/.test(savedProfile.phone || '')
+  );
   const [pendingCakeOrder, setPendingCakeOrder] = useState(() => initialPendingCake?.order || null);
   const [serverPaymentQr, setServerPaymentQr] = useState(
     () => initialPendingCake?.paymentQr || null
@@ -390,6 +398,7 @@ export default function CustomMenuModal({
         setCakeError(data.error || 'Could not create custom cake order.');
         return;
       }
+      saveSavedCustomerProfile({ name: user?.name || '', phone: cleanPhone });
       setPendingCakeOrder(data.order);
       setServerPaymentQr(data.paymentQr || null);
     } catch {
@@ -984,15 +993,35 @@ export default function CustomMenuModal({
                     })}
                   </div>
 
-                  <input
-                    type="tel"
-                    inputMode="numeric"
-                    maxLength={14}
-                    value={customerPhone}
-                    onChange={(e) => setCustomerPhone(e.target.value)}
-                    placeholder="Your 10-digit Mobile Number *"
-                    className="min-h-[46px] w-full rounded-[16px] bg-[var(--card)] px-4 text-sm font-bold text-[var(--ink)] soft-card-shadow"
-                  />
+                  {!editingCakePhone && /^\d{10}$/.test(customerPhone.replace(/\D/g, '').slice(-10)) ? (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-[16px] bg-[var(--card)] px-4 py-3 soft-card-shadow">
+                      <div>
+                        <p className="text-[10px] font-extrabold tracking-wider text-emerald-700 uppercase">
+                          Saved Contact Number ✓
+                        </p>
+                        <p className="text-sm font-extrabold text-[var(--ink)]">
+                          {customerPhone.replace(/\D/g, '').slice(-10)}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setEditingCakePhone(true)}
+                        className="rounded-full bg-[var(--surface)] px-3 py-1.5 text-xs font-extrabold text-[var(--ink)]"
+                      >
+                        Edit
+                      </button>
+                    </div>
+                  ) : (
+                    <input
+                      type="tel"
+                      inputMode="numeric"
+                      maxLength={14}
+                      value={customerPhone}
+                      onChange={(e) => setCustomerPhone(e.target.value)}
+                      placeholder="Your 10-digit Mobile Number *"
+                      className="min-h-[46px] w-full rounded-[16px] bg-[var(--card)] px-4 text-sm font-bold text-[var(--ink)] soft-card-shadow"
+                    />
+                  )}
                 </div>
 
                 {/* Step 2: Mandatory Custom Cake UPI Advance AFTER Server Creates Order */}

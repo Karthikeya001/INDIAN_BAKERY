@@ -1,14 +1,15 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
-  ArrowRight,
   BellRing,
   Cake,
   CheckCircle2,
   ExternalLink,
   Gift,
   MessageCircle,
+  PackageCheck,
   Plus,
+  Send,
   ShoppingBag,
   Sparkles,
   Star,
@@ -44,7 +45,7 @@ function setLocalFlag(key) {
 export default function PostOrderExperienceModal({
   order = null,
   waUrl = '',
-  initialStep = null, // 'reward' | 'loyalty' | 'birthday' | 'alerts'
+  initialStep = null, // 'reward' | 'loyalty' | 'birthday' | 'alerts' | 'review'
   user,
   storeSettings,
   pushMeta = { configured: false, publicKey: '' },
@@ -59,6 +60,8 @@ export default function PostOrderExperienceModal({
 
   const bdayFlagKey = `ib_bday_done_${user?.sub || 'guest'}`;
   const alertFlagKey = `ib_alerts_done_${user?.sub || 'guest'}`;
+  const reviewDoneKey = order?.id ? `ib_paid_review_done_${order.id}` : '';
+  const isPaidOrder = order?.payment_status === 'paid';
 
   const [profileLoaded, setProfileLoaded] = useState(!user);
   const [loyalty, setLoyalty] = useState(null);
@@ -72,6 +75,14 @@ export default function PostOrderExperienceModal({
   const [pushBusy, setPushBusy] = useState(false);
   const [pushError, setPushError] = useState('');
   const [pushDone, setPushDone] = useState(false);
+
+  // Private owner message state (shown ONLY after payment succeeds)
+  const [rating, setRating] = useState(5);
+  const [category, setCategory] = useState('Food & Taste');
+  const [privMessage, setPrivMessage] = useState('');
+  const [privBusy, setPrivBusy] = useState(false);
+  const [privSent, setPrivSent] = useState(false);
+  const [privError, setPrivError] = useState('');
 
   const [step, setStep] = useState(() => initialStep || 'reward');
 
@@ -96,9 +107,12 @@ export default function PostOrderExperienceModal({
       if (!active) return;
       if (data?.loyalty) setLoyalty(data.loyalty);
       if (data?.customerProfile) {
-        const opted = Boolean(data.customerProfile.birthdayOptIn);
-        setBirthdayOptIn(opted);
-        if (opted) setLocalFlag(bdayFlagKey);
+        const hasMmdd = Boolean(String(data.customerProfile.birthdayMmdd || '').trim());
+        const opted = Boolean(data.customerProfile.birthdayOptIn) || hasMmdd;
+        if (opted) {
+          setBirthdayOptIn(true);
+          setLocalFlag(bdayFlagKey);
+        }
         const parts = String(data.customerProfile.birthdayMmdd || '').split('-');
         if (parts.length === 2) {
           setBirthdayMonth(parts[0]);
@@ -121,6 +135,7 @@ export default function PostOrderExperienceModal({
     if (initialStep === 'loyalty') return ['loyalty'];
     if (initialStep === 'birthday') return ['birthday'];
     if (initialStep === 'alerts') return ['alerts'];
+    if (initialStep === 'review') return ['review'];
 
     const list = ['reward'];
     if (profileLoaded) {
@@ -134,12 +149,19 @@ export default function PostOrderExperienceModal({
   const currentIdx = Math.max(0, orderedSteps.indexOf(step));
   const totalSteps = orderedSteps.length;
 
+  const markReviewSeenAndClose = () => {
+    if (reviewDoneKey && (step === 'review' || (step === 'encore' && isPaidOrder))) {
+      setLocalFlag(reviewDoneKey);
+    }
+    onClose();
+  };
+
   const goNext = () => {
     const nextIdx = currentIdx + 1;
     if (nextIdx < orderedSteps.length) {
       setStep(orderedSteps[nextIdx]);
     } else {
-      onClose();
+      markReviewSeenAndClose();
     }
   };
 
@@ -164,7 +186,7 @@ export default function PostOrderExperienceModal({
         setTimeout(() => {
           if (initialStep === 'birthday') onClose();
           else setStep(pushMeta?.configured && !custPushOn ? 'alerts' : 'encore');
-        }, 800);
+        }, 700);
       }
     } finally {
       setBirthdaySaving(false);
@@ -186,9 +208,45 @@ export default function PostOrderExperienceModal({
       setTimeout(() => {
         if (initialStep === 'alerts') onClose();
         else setStep('encore');
-      }, 800);
+      }, 700);
     } else {
       setPushError(result.error || 'Could not turn on notifications.');
+    }
+  };
+
+  const handlePrivateFeedbackSubmit = async (e) => {
+    e.preventDefault();
+    if (privBusy) return;
+    setPrivError('');
+    if (privMessage.trim().length < 5) {
+      setPrivError('Please write a short note (at least 5 characters).');
+      return;
+    }
+    setPrivBusy(true);
+    try {
+      const res = await fetch('/api/feedback', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          rating,
+          category,
+          message: privMessage.trim(),
+          orderId: order?.id || '',
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setPrivError(data.error || 'Could not send private message.');
+        return;
+      }
+      setPrivSent(true);
+      setPrivMessage('');
+      if (reviewDoneKey) setLocalFlag(reviewDoneKey);
+    } catch {
+      setPrivError('Network error sending message.');
+    } finally {
+      setPrivBusy(false);
     }
   };
 
@@ -206,6 +264,8 @@ export default function PostOrderExperienceModal({
         walletConfigured: false,
         walletEligible: false,
       };
+
+  const showPaidReviewView = step === 'review' || (step === 'encore' && isPaidOrder);
 
   return (
     <motion.div
@@ -225,7 +285,7 @@ export default function PostOrderExperienceModal({
           </span>
           <div>
             <p className="text-[10px] font-extrabold tracking-widest text-[#F2B400] uppercase">
-              {meta.shopName} · VIP Experience
+              {meta.shopName} · {showPaidReviewView ? 'Payment Successful' : 'VIP Experience'}
             </p>
             {totalSteps > 1 && (
               <div className="mt-1 flex items-center gap-1.5">
@@ -247,7 +307,7 @@ export default function PostOrderExperienceModal({
 
         <button
           type="button"
-          onClick={onClose}
+          onClick={markReviewSeenAndClose}
           aria-label="Close popup"
           className="flex h-10 w-10 items-center justify-center rounded-full bg-white/12 text-white hover:bg-white/20"
         >
@@ -322,7 +382,6 @@ export default function PostOrderExperienceModal({
                 )}
               />
 
-              {/* WhatsApp Counter Button */}
               {waUrl && (
                 <a
                   href={waUrl}
@@ -335,7 +394,6 @@ export default function PostOrderExperienceModal({
                 </a>
               )}
 
-              {/* Craving More While You Wait — Quick Buy Strip */}
               {quickUpsellProducts.length > 0 && onQuickAddUpsell && (
                 <div className="rounded-[24px] border border-white/12 bg-white/6 p-4">
                   <div className="flex items-center justify-between gap-2">
@@ -388,7 +446,7 @@ export default function PostOrderExperienceModal({
                       onClick={onOpenMyOrders || onClose}
                       className="min-h-[50px] rounded-full bg-white/15 px-5 text-xs font-extrabold text-white hover:bg-white/25"
                     >
-                      Open My Orders
+                      Open Current Orders
                     </button>
                   </div>
                 ) : (
@@ -412,7 +470,7 @@ export default function PostOrderExperienceModal({
                       onClick={onOpenMyOrders || onClose}
                       className="min-h-[40px] text-xs font-bold text-white/65 hover:text-white"
                     >
-                      Track Live Order Status Instead
+                      Open Current Orders Instead
                     </button>
                   </>
                 )}
@@ -445,8 +503,8 @@ export default function PostOrderExperienceModal({
                 When Can We Send Your Birthday Cake Treat?
               </h2>
               <p className="mt-2.5 text-xs leading-relaxed text-white/75 sm:text-sm">
-                Pick just the month &amp; day — every year before your birthday, Indian Bakery sends
-                a VIP birthday cake gift &amp; sweet surprise waiting for you in Padmavathi Colony.
+                Pick just the month &amp; day once — every year before your birthday, Indian Bakery
+                prepares a VIP birthday surprise for you in Padmavathi Colony.
               </p>
 
               <div className="mt-6 grid grid-cols-2 gap-3">
@@ -588,37 +646,194 @@ export default function PostOrderExperienceModal({
             </motion.section>
           )}
 
-          {step === 'encore' && (
+          {/* Review + Private Owner Message ONLY AFTER Payment Succeeds */}
+          {showPaidReviewView && (
             <motion.section
-              key="step-encore"
+              key="step-paid-review"
+              initial={prefersReduced ? { opacity: 1 } : { opacity: 0, x: 28 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={prefersReduced ? { opacity: 0 } : { opacity: 0, x: -24 }}
+              transition={{ duration: 0.32, ease: EASE_OUT }}
+              className="mx-auto w-full max-w-lg space-y-4 rounded-[32px] border border-emerald-400/35 bg-[#1B1410] p-6 shadow-2xl sm:p-8"
+            >
+              <div className="text-center">
+                <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-emerald-500 text-white shadow-[0_0_24px_rgba(16,185,129,0.5)]">
+                  <CheckCircle2 className="h-7 w-7" />
+                </div>
+                <span className="mt-3 inline-block rounded-full bg-emerald-500/20 px-3 py-1 text-[11px] font-extrabold tracking-widest text-emerald-300 uppercase">
+                  Payment Successful {shortToken ? `· Token #${shortToken}` : ''}
+                </span>
+                <h2 className="font-display mt-2 text-2xl uppercase sm:text-3xl">
+                  Thank You! How Was Everything?
+                </h2>
+                <p className="mt-1 text-xs text-white/75">
+                  Share an honest Google Review or message Indian Bakery’s owner privately below.
+                </p>
+              </div>
+
+              <a
+                href={meta.googleReviewUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => {
+                  if (reviewDoneKey) setLocalFlag(reviewDoneKey);
+                }}
+                className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-full bg-[#F2B400] px-6 text-sm font-extrabold text-[#17120F] shadow-lg"
+              >
+                <ExternalLink className="h-4 w-4" />
+                <span>Leave an Honest Google Review</span>
+              </a>
+
+              {/* Private Direct Message to Owner */}
+              <form
+                onSubmit={handlePrivateFeedbackSubmit}
+                className="rounded-[24px] border border-white/12 bg-white/6 p-4 text-left"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-extrabold text-white">
+                      Message the Owner Privately
+                    </h3>
+                    <p className="text-[11px] text-white/65">
+                      Goes directly to the owner’s private inbox.
+                    </p>
+                  </div>
+                  <div className="flex gap-1">
+                    {[1, 2, 3, 4, 5].map((n) => (
+                      <button
+                        key={n}
+                        type="button"
+                        onClick={() => setRating(n)}
+                        aria-label={`${n} stars`}
+                        className="p-0.5"
+                      >
+                        <Star
+                          className={`h-4 w-4 ${
+                            n <= rating ? 'fill-[#F2B400] text-[#F2B400]' : 'text-white/30'
+                          }`}
+                        />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="mt-3 flex flex-wrap gap-1.5">
+                  {['Food & Taste', 'Packaging / Eggless', 'Counter Service', 'Cleanliness'].map(
+                    (cat) => (
+                      <button
+                        key={cat}
+                        type="button"
+                        onClick={() => setCategory(cat)}
+                        className={`rounded-full px-3 py-1 text-[11px] font-bold transition ${
+                          category === cat
+                            ? 'bg-[#F2B400] text-[#17120F]'
+                            : 'bg-white/10 text-white/80 hover:bg-white/20'
+                        }`}
+                      >
+                        {cat}
+                      </button>
+                    )
+                  )}
+                </div>
+
+                <textarea
+                  rows={2}
+                  maxLength={500}
+                  value={privMessage}
+                  onChange={(e) => {
+                    setPrivMessage(e.target.value);
+                    setPrivSent(false);
+                  }}
+                  placeholder="Share honest feedback, praise, or any issue privately with the owner..."
+                  className="mt-2.5 w-full rounded-[14px] bg-black/35 p-3 text-xs font-medium text-white placeholder:text-white/45 focus:outline-2 focus:outline-[#F2B400]"
+                />
+
+                {privError && <p className="mt-1.5 text-xs font-bold text-red-300">{privError}</p>}
+
+                {privSent ? (
+                  <p className="mt-2 flex items-center gap-1.5 text-xs font-extrabold text-emerald-300">
+                    <CheckCircle2 className="h-4 w-4" />
+                    <span>Sent privately to the owner’s inbox. Thank you!</span>
+                  </p>
+                ) : (
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                    <a
+                      href={`https://wa.me/${meta.whatsappNumber}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-300 hover:underline"
+                    >
+                      <MessageCircle className="h-3.5 w-3.5" />
+                      <span>Urgent? WhatsApp Counter</span>
+                    </a>
+                    <button
+                      type="submit"
+                      disabled={privBusy}
+                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-white px-4 text-xs font-extrabold text-[#17120F] disabled:opacity-50"
+                    >
+                      <Send className="h-3.5 w-3.5" />
+                      <span>{privBusy ? 'Sending...' : 'Send Privately'}</span>
+                    </button>
+                  </div>
+                )}
+              </form>
+
+              <div className="grid gap-2 sm:grid-cols-2">
+                {onOrderMore && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (reviewDoneKey) setLocalFlag(reviewDoneKey);
+                      onOrderMore();
+                    }}
+                    className="flex min-h-[46px] items-center justify-center gap-2 rounded-full bg-white/12 px-4 text-xs font-extrabold text-white hover:bg-white/20"
+                  >
+                    <ShoppingBag className="h-4 w-4 text-[#F2B400]" />
+                    <span>Order Another Treat</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={markReviewSeenAndClose}
+                  className="min-h-[46px] rounded-full bg-emerald-600 px-4 text-xs font-extrabold text-white hover:bg-emerald-500"
+                >
+                  Done · Close
+                </button>
+              </div>
+            </motion.section>
+          )}
+
+          {/* Unpaid wrap-up (does NOT ask for Google Review before payment succeeds!) */}
+          {step === 'encore' && !isPaidOrder && (
+            <motion.section
+              key="step-encore-unpaid"
               initial={prefersReduced ? { opacity: 1 } : { opacity: 0, x: 28 }}
               animate={{ opacity: 1, x: 0 }}
               exit={prefersReduced ? { opacity: 0 } : { opacity: 0, x: -24 }}
               transition={{ duration: 0.32, ease: EASE_OUT }}
               className="mx-auto w-full max-w-lg space-y-4 rounded-[32px] border border-white/15 bg-[#1B1410] p-6 text-center shadow-2xl sm:p-8"
             >
-              <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-white/10 text-[#F2B400]">
-                <Star className="h-8 w-8 fill-[#F2B400]" />
+              <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-emerald-500/20 text-emerald-400">
+                <PackageCheck className="h-8 w-8" />
               </div>
 
               <h2 className="font-display text-3xl uppercase sm:text-4xl">
-                Thank You for Visiting {meta.shopName}!
+                Order Sent to {meta.shopName}!
               </h2>
               <p className="text-xs leading-relaxed text-white/75 sm:text-sm">
-                Craving something cold or sweet to finish? You can add another item anytime, or
-                leave an honest Google Review to help local Mahbubnagar foodies find us.
+                Watch your live kitchen progress under Current Orders. Once payment is confirmed at
+                the counter, you can rate your experience or message the owner privately!
               </p>
 
               <div className="grid gap-3 pt-2">
-                <a
-                  href={meta.googleReviewUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
+                <button
+                  type="button"
+                  onClick={onOpenMyOrders || onClose}
                   className="flex min-h-[52px] items-center justify-center gap-2 rounded-full bg-[#F2B400] px-6 text-sm font-extrabold text-[#17120F] shadow-lg"
                 >
-                  <ExternalLink className="h-4 w-4" />
-                  <span>Share an Honest Google Review</span>
-                </a>
+                  <PackageCheck className="h-4 w-4" />
+                  <span>Open Current Orders</span>
+                </button>
 
                 {onOrderMore && (
                   <button
@@ -630,14 +845,6 @@ export default function PostOrderExperienceModal({
                     <span>Browse &amp; Order Another Treat</span>
                   </button>
                 )}
-
-                <button
-                  type="button"
-                  onClick={onOpenMyOrders || onClose}
-                  className="min-h-[46px] rounded-full bg-white/10 px-5 text-xs font-extrabold text-white hover:bg-white/20"
-                >
-                  Track Live Kitchen Status
-                </button>
               </div>
             </motion.section>
           )}

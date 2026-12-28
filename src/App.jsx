@@ -10,6 +10,7 @@ import {
   DoorOpen,
   ExternalLink,
   Flame,
+  History,
   Home,
   LayoutGrid,
   MapPin,
@@ -118,7 +119,7 @@ export default function App() {
     const resumingModal = Boolean(
       loadPendingOrderAttempt('tray') ||
         loadPendingOrderAttempt('custom_cake') ||
-        ['tray', 'full_menu', 'custom_cake', 'orders', 'loyalty'].includes(savedView)
+        ['tray', 'full_menu', 'custom_cake', 'orders', 'past_orders', 'loyalty'].includes(savedView)
     );
     return !isAd && !hasTable && !resumingModal;
   });
@@ -164,7 +165,12 @@ export default function App() {
   const [bundleOpen, setBundleOpen] = useState(
     () => Boolean(loadPendingOrderAttempt('tray')) || savedView === 'tray'
   );
-  const [orderModalOpen, setOrderModalOpen] = useState(() => savedView === 'orders');
+  const [orderModalOpen, setOrderModalOpen] = useState(
+    () => savedView === 'orders' || savedView === 'past_orders'
+  );
+  const [orderModalTab, setOrderModalTab] = useState(() =>
+    savedView === 'past_orders' ? 'past' : 'current'
+  );
   const [vipFlow, setVipFlow] = useState(() =>
     savedView === 'loyalty' ? { order: null, waUrl: '', initialStep: 'loyalty' } : null
   );
@@ -223,12 +229,12 @@ export default function App() {
       if (vipFlow?.initialStep === 'loyalty') next = 'loyalty';
       else if (bundleOpen) next = 'tray';
       else if (fullMenuOpen) next = fullMenuInitialTab === 'custom' ? 'custom_cake' : 'full_menu';
-      else if (orderModalOpen) next = 'orders';
+      else if (orderModalOpen) next = orderModalTab === 'past' ? 'past_orders' : 'orders';
       sessionStorage.setItem('ib_active_ui_view', next);
     } catch {
       // ignore storage failure
     }
-  }, [bundleOpen, fullMenuOpen, fullMenuInitialTab, orderModalOpen, vipFlow]);
+  }, [bundleOpen, fullMenuOpen, fullMenuInitialTab, orderModalOpen, orderModalTab, vipFlow]);
 
   const trackEvent = useCallback((eventType, productId = '') => {
     fetch('/api/store', {
@@ -999,11 +1005,26 @@ export default function App() {
 
             <motion.button
               whileTap={PRESS_TAP}
-              onClick={() => setOrderModalOpen(true)}
+              onClick={() => {
+                setOrderModalTab('current');
+                setOrderModalOpen(true);
+              }}
               className="hidden min-h-[42px] items-center gap-1.5 rounded-full bg-[var(--surface)] px-3.5 text-xs font-bold text-[var(--ink)] transition hover:opacity-85 sm:inline-flex"
             >
               <PackageCheck className="h-3.5 w-3.5 text-[var(--accent)]" />
-              <span>My Orders</span>
+              <span>Current Orders</span>
+            </motion.button>
+
+            <motion.button
+              whileTap={PRESS_TAP}
+              onClick={() => {
+                setOrderModalTab('past');
+                setOrderModalOpen(true);
+              }}
+              className="hidden min-h-[42px] items-center gap-1.5 rounded-full bg-[var(--surface)] px-3.5 text-xs font-bold text-[var(--ink)] transition hover:opacity-85 md:inline-flex"
+            >
+              <History className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
+              <span>Past Orders</span>
             </motion.button>
 
             {!prefersReduced && (
@@ -1708,10 +1729,11 @@ export default function App() {
           },
           {
             id: 'order',
-            label: 'My Orders',
+            label: 'Orders',
             icon: PackageCheck,
             onClick: () => {
               setActiveNav('order');
+              setOrderModalTab('current');
               setOrderModalOpen(true);
             },
           },
@@ -1873,6 +1895,8 @@ export default function App() {
             user={user}
             storeSettings={storeSettings}
             pushMeta={storePushMeta}
+            initialTab={orderModalTab}
+            onTabChange={setOrderModalTab}
             quickUpsellProducts={menuProducts
               .filter((p) =>
                 ['pineapple-pastry', 'dark-choco-shake', 'chocolate-melody', 'mint-virgin-mojito'].includes(p.id) &&
@@ -1881,9 +1905,17 @@ export default function App() {
               .slice(0, 3)}
             onRequireSignIn={() => setSignInGateOpen(true)}
             onReorder={handleReorderItems}
+            onBrowseMenu={() => {
+              setOrderModalOpen(false);
+              setFullMenuOpen(true);
+            }}
             onOpenVipStep={(initialStep) => {
               setOrderModalOpen(false);
               setVipFlow({ order: null, waUrl: '', initialStep });
+            }}
+            onOpenPostPaymentReview={(paidOrder) => {
+              setOrderModalOpen(false);
+              setVipFlow({ order: paidOrder, waUrl: '', initialStep: 'review' });
             }}
             onQuickAddUpsell={(p) => {
               handleAddToCart({
@@ -1954,6 +1986,7 @@ export default function App() {
             }}
             onOpenMyOrders={() => {
               setVipFlow(null);
+              setOrderModalTab('current');
               setOrderModalOpen(true);
             }}
             onOrderMore={() => {

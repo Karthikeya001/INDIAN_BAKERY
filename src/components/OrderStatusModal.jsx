@@ -1,27 +1,21 @@
-import React, { useEffect, useState } from 'react';
-import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { motion, useReducedMotion } from 'framer-motion';
 import {
-  Award,
   Bell,
-  BellRing,
   Cake,
   CheckCircle2,
   Clock,
-  ExternalLink,
+  History,
   MapPin,
-  MessageCircle,
   PackageCheck,
   Plus,
   RefreshCw,
   Repeat,
-  Send,
-  Star,
-  Wallet,
+  ShoppingBag,
+  Sparkles,
   X,
 } from 'lucide-react';
-import { STORE_INFO } from '../data/bakeryData';
 import { EASE_OUT, PRESS_TAP } from '../utils/motion';
-import { subscribeCustomerOfferPush } from '../utils/pwaInstall';
 import { resolveStoreMeta } from '../utils/storeDisplay';
 import AnimatedLoyaltyCard from './AnimatedLoyaltyCard';
 import UpiQrCard from './UpiQrCard';
@@ -30,13 +24,13 @@ const STATUS_BADGES = {
   new: { label: 'Received by Counter', cls: 'bg-amber-500/20 text-amber-800' },
   accepted: { label: 'Confirmed by Counter', cls: 'bg-blue-500/20 text-blue-800' },
   preparing: { label: 'Baking / Packing', cls: 'bg-purple-500/20 text-purple-800' },
-  ready: { label: 'Ready for Pickup / Dispatch', cls: 'bg-emerald-500/20 text-emerald-800' },
+  ready: { label: 'Ready for Pickup / Table', cls: 'bg-emerald-500/20 text-emerald-800' },
   completed: { label: 'Completed', cls: 'bg-emerald-600 text-white' },
   cancelled: { label: 'Cancelled', cls: 'bg-red-500/20 text-red-700' },
 };
 
 const PAY_BADGES = {
-  paid: { label: 'UPI Verified & Paid', cls: 'bg-emerald-500/20 text-emerald-800' },
+  paid: { label: 'UPI / Cash Verified · Paid', cls: 'bg-emerald-500/20 text-emerald-800' },
   awaiting_upi_payment: { label: 'Awaiting UPI Payment', cls: 'bg-amber-500/20 text-amber-800' },
   pending_upi_verification: { label: 'UTR Unverified · Checking Bank', cls: 'bg-amber-500/20 text-amber-800' },
   unpaid_cod: { label: 'Pay at Counter', cls: 'bg-neutral-500/15 text-[var(--ink)]' },
@@ -45,33 +39,78 @@ const PAY_BADGES = {
   refunded: { label: 'Refund Sent', cls: 'bg-emerald-600 text-white' },
 };
 
+function readLocalFlag(key) {
+  try {
+    return typeof localStorage !== 'undefined' && localStorage.getItem(key) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function writeLocalFlag(key) {
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.setItem(key, '1');
+  } catch {
+    // ignore storage limits
+  }
+}
+
+function isCurrentOrder(ord) {
+  if (!ord) return false;
+  if (['new', 'accepted', 'preparing', 'ready'].includes(ord.order_status)) return true;
+  if (ord.order_status === 'cancelled' && ord.payment_status === 'refund_due') return true;
+  return false;
+}
+
 export default function OrderStatusModal({
   user,
   storeSettings,
   pushMeta = { configured: false, publicKey: '' },
+  initialTab = 'current',
   quickUpsellProducts = [],
   onRequireSignIn,
   onReorder,
+  onBrowseMenu,
   onQuickAddUpsell,
   onOpenVipStep,
+  onOpenPostPaymentReview,
+  onTabChange,
   onClose,
 }) {
   const prefersReduced = useReducedMotion();
   const meta = resolveStoreMeta(storeSettings);
+  const [activeTab, setActiveTab] = useState(() => (initialTab === 'past' ? 'past' : 'current'));
   const [orders, setOrders] = useState([]);
   const [loyalty, setLoyalty] = useState(null);
   const [custPushOn, setCustPushOn] = useState(false);
-  const [custPushMsg, setCustPushMsg] = useState('');
-  const [custPushBusy, setCustPushBusy] = useState(false);
-  const [birthdayMonth, setBirthdayMonth] = useState('01');
-  const [birthdayDay, setBirthdayDay] = useState('01');
   const [birthdayOptIn, setBirthdayOptIn] = useState(false);
-  const [birthdaySaving, setBirthdaySaving] = useState(false);
-  const [birthdaySavedMsg, setBirthdaySavedMsg] = useState('');
   const [loading, setLoading] = useState(false);
   const [utrDrafts, setUtrDrafts] = useState({});
   const [utrBusyId, setUtrBusyId] = useState('');
   const [utrErrorMap, setUtrErrorMap] = useState({});
+
+  const bdayFlagKey = `ib_bday_done_${user?.sub || 'guest'}`;
+  const alertFlagKey = `ib_alerts_done_${user?.sub || 'guest'}`;
+  const [localBdayDone, setLocalBdayDone] = useState(() => readLocalFlag(bdayFlagKey));
+  const [localAlertsDone, setLocalAlertsDone] = useState(() => readLocalFlag(alertFlagKey));
+
+  const prevPayStatusRef = useRef(null);
+
+  useEffect(() => {
+    setLocalBdayDone(readLocalFlag(bdayFlagKey));
+    setLocalAlertsDone(readLocalFlag(alertFlagKey));
+  }, [bdayFlagKey, alertFlagKey]);
+
+  useEffect(() => {
+    if (initialTab === 'past' || initialTab === 'current') {
+      setActiveTab(initialTab);
+    }
+  }, [initialTab]);
+
+  const switchTab = (next) => {
+    setActiveTab(next);
+    if (onTabChange) onTabChange(next);
+  };
 
   const submitOrderUtr = async (ord) => {
     const cleanUtr = String(utrDrafts[ord.id] || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -101,70 +140,62 @@ export default function OrderStatusModal({
     }
   };
 
-  // Private feedback form ("Tell the owner privately" — available to everyone)
-  const [rating, setRating] = useState(5);
-  const [category, setCategory] = useState('Food & Taste');
-  const [message, setMessage] = useState('');
-  const [fbSent, setFbSent] = useState(false);
-  const [fbError, setFbError] = useState('');
-
-  const loadOrders = async () => {
-    if (!user) return;
-    setLoading(true);
-    try {
-      const res = await fetch('/api/orders', { credentials: 'include' });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok && Array.isArray(data.orders)) {
-        setOrders(data.orders);
-        if (data.loyalty) setLoyalty(data.loyalty);
-        if (data.customerProfile) {
-          setBirthdayOptIn(Boolean(data.customerProfile.birthdayOptIn));
-          const parts = String(data.customerProfile.birthdayMmdd || '').split('-');
-          if (parts.length === 2) {
-            setBirthdayMonth(parts[0]);
-            setBirthdayDay(parts[1]);
+  const loadOrders = useCallback(
+    async ({ silent = false } = {}) => {
+      if (!user) return;
+      if (!silent) setLoading(true);
+      try {
+        const res = await fetch('/api/orders', { credentials: 'include' });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && Array.isArray(data.orders)) {
+          const prevMap = prevPayStatusRef.current;
+          const nextMap = {};
+          let newlyPaidOrder = null;
+          for (const ord of data.orders) {
+            nextMap[ord.id] = ord.payment_status;
+            if (
+              prevMap &&
+              prevMap[ord.id] &&
+              prevMap[ord.id] !== 'paid' &&
+              ord.payment_status === 'paid' &&
+              !readLocalFlag(`ib_paid_review_done_${ord.id}`)
+            ) {
+              newlyPaidOrder = ord;
+            }
+          }
+          prevPayStatusRef.current = nextMap;
+          setOrders(data.orders);
+          if (data.loyalty) setLoyalty(data.loyalty);
+          if (data.customerProfile) {
+            const opted = Boolean(data.customerProfile.birthdayOptIn);
+            setBirthdayOptIn(opted);
+            if (opted) {
+              writeLocalFlag(bdayFlagKey);
+              setLocalBdayDone(true);
+            }
+          }
+          if (newlyPaidOrder && onOpenPostPaymentReview) {
+            onOpenPostPaymentReview(newlyPaidOrder);
           }
         }
+      } catch {
+        // ignore offline
+      } finally {
+        if (!silent) setLoading(false);
       }
-    } catch {
-      // ignore offline
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleSaveBirthday = async (nextOptIn = true) => {
-    if (!user || birthdaySaving) return;
-    setBirthdaySaving(true);
-    setBirthdaySavedMsg('');
-    try {
-      const mmdd = `${birthdayMonth}-${birthdayDay}`;
-      const res = await fetch('/api/orders', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({
-          action: 'save_birthday',
-          birthdayMmdd: mmdd,
-          birthdayOptIn: nextOptIn,
-        }),
-      });
-      if (res.ok) {
-        setBirthdayOptIn(nextOptIn);
-        setBirthdaySavedMsg(
-          nextOptIn ? 'Birthday reminder saved for bakery offers!' : 'Birthday reminder turned off.'
-        );
-      }
-    } catch {
-      // ignore network error
-    } finally {
-      setBirthdaySaving(false);
-    }
-  };
+    },
+    [user, bdayFlagKey, onOpenPostPaymentReview]
+  );
 
   useEffect(() => {
     loadOrders();
-  }, [user]);
+    if (!user) return undefined;
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      loadOrders({ silent: true });
+    }, 8000);
+    return () => clearInterval(timer);
+  }, [user, loadOrders]);
 
   useEffect(() => {
     if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
@@ -172,61 +203,22 @@ export default function OrderStatusModal({
       .getRegistration('/')
       .then((reg) => reg?.pushManager?.getSubscription())
       .then((sub) => {
-        if (sub) setCustPushOn(true);
+        if (sub) {
+          setCustPushOn(true);
+          writeLocalFlag(alertFlagKey);
+          setLocalAlertsDone(true);
+        }
       })
       .catch(() => {});
-  }, []);
+  }, [alertFlagKey]);
 
-  const handleEnableCustomerPush = async () => {
-    if (custPushBusy) return;
-    setCustPushBusy(true);
-    setCustPushMsg('');
-    const result = await subscribeCustomerOfferPush({
-      publicVapidKey: pushMeta?.publicKey || import.meta.env.VITE_VAPID_PUBLIC_KEY || '',
-    });
-    setCustPushBusy(false);
-    if (result.ok) {
-      setCustPushOn(true);
-      setCustPushMsg('Offer & fresh-batch phone alerts enabled!');
-    } else {
-      setCustPushMsg(result.error || 'Could not enable alerts right now.');
-    }
-  };
+  const currentOrders = useMemo(() => orders.filter(isCurrentOrder), [orders]);
+  const pastOrders = useMemo(() => orders.filter((o) => !isCurrentOrder(o)), [orders]);
+  const displayedOrders = activeTab === 'past' ? pastOrders : currentOrders;
 
-  const handleFeedbackSubmit = async (e) => {
-    e.preventDefault();
-    setFbError('');
-    if (!user) {
-      if (onRequireSignIn) onRequireSignIn();
-      return;
-    }
-    if (message.trim().length < 5) {
-      setFbError('Please write a short note (at least 5 characters).');
-      return;
-    }
-    try {
-      const res = await fetch('/api/feedback', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({
-          rating,
-          category,
-          message: message.trim(),
-          orderId: orders[0]?.id || '',
-        }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        setFbError(data.error || 'Could not send note.');
-        return;
-      }
-      setFbSent(true);
-      setMessage('');
-    } catch {
-      setFbError('Network error sending private feedback.');
-    }
-  };
+  const needsBirthdaySetup = Boolean(user && !birthdayOptIn && !localBdayDone);
+  const needsAlertsSetup = Boolean(user && pushMeta?.configured && !custPushOn && !localAlertsDone);
+  const showVipSetupCard = Boolean(onOpenVipStep && (needsBirthdaySetup || needsAlertsSetup));
 
   return (
     <motion.div
@@ -236,30 +228,31 @@ export default function OrderStatusModal({
       className="fixed inset-0 z-50 flex items-end justify-center overscroll-contain bg-black/60 backdrop-blur-sm sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
-      aria-label="Live Orders and Private Feedback"
+      aria-label="Current and Past Orders"
     >
       <motion.div
         initial={prefersReduced ? { opacity: 0 } : { y: 40, scale: 0.96, opacity: 0 }}
         animate={{ y: 0, scale: 1, opacity: 1 }}
         exit={prefersReduced ? { opacity: 0 } : { y: 30, opacity: 0 }}
-        transition={{ duration: 0.4, ease: EASE_OUT }}
+        transition={{ duration: 0.35, ease: EASE_OUT }}
         className="relative max-h-[92vh] w-full max-w-xl overflow-y-auto overscroll-contain rounded-t-[32px] bg-[var(--canvas)] p-5 text-[var(--ink)] shadow-2xl sm:rounded-[32px] sm:p-7"
       >
         {/* Top Row */}
         <div className="flex items-start justify-between gap-3">
           <div>
             <p className="text-xs font-bold tracking-wider text-[var(--accent)] uppercase">
-              Verified Order Tracker
+              Live Order Tracker
             </p>
             <h2 className="font-display mt-1 text-2xl uppercase sm:text-3xl">
-              {user ? `Hi, ${user.givenName || user.name}` : 'Track Your Orders'}
+              {user ? `Hi, ${user.givenName || user.name}` : 'Your Orders'}
             </h2>
           </div>
 
           <div className="flex items-center gap-2">
             {user && (
               <button
-                onClick={loadOrders}
+                type="button"
+                onClick={() => loadOrders()}
                 aria-label="Refresh orders"
                 className="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--surface)]"
               >
@@ -269,7 +262,7 @@ export default function OrderStatusModal({
             <motion.button
               whileTap={PRESS_TAP}
               onClick={onClose}
-              aria-label="Close order tracker"
+              aria-label="Close orders"
               className="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--card)] soft-card-shadow"
             >
               <X className="h-5 w-5" />
@@ -277,20 +270,63 @@ export default function OrderStatusModal({
           </div>
         </div>
 
-        {/* Live Owner-Controlled Animated Customer Loyalty Stamp Card */}
-        {user && loyalty?.enabled && (
-          <div className="mt-4">
-            <AnimatedLoyaltyCard loyalty={loyalty} compact />
+        {/* Dedicated Separate Buttons: Current Orders vs Past Orders */}
+        {user && (
+          <div className="mt-4 grid grid-cols-2 gap-2 rounded-full bg-[var(--surface)] p-1.5">
+            <button
+              type="button"
+              onClick={() => switchTab('current')}
+              className={`flex min-h-[44px] items-center justify-center gap-2 rounded-full px-3 text-xs font-extrabold transition ${
+                activeTab === 'current'
+                  ? 'bg-[#17120F] text-[#F2B400] shadow-md'
+                  : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
+              }`}
+            >
+              <PackageCheck className="h-4 w-4 shrink-0" />
+              <span>Current Orders</span>
+              <span
+                className={`rounded-full px-2 py-0.5 text-[11px] font-extrabold ${
+                  activeTab === 'current'
+                    ? 'bg-[#F2B400] text-[#17120F]'
+                    : 'bg-black/10 text-[var(--ink)]'
+                }`}
+              >
+                {currentOrders.length}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => switchTab('past')}
+              className={`flex min-h-[44px] items-center justify-center gap-2 rounded-full px-3 text-xs font-extrabold transition ${
+                activeTab === 'past'
+                  ? 'bg-[#17120F] text-[#F2B400] shadow-md'
+                  : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
+              }`}
+            >
+              <History className="h-4 w-4 shrink-0" />
+              <span>Past Orders</span>
+              <span
+                className={`rounded-full px-2 py-0.5 text-[11px] font-extrabold ${
+                  activeTab === 'past'
+                    ? 'bg-[#F2B400] text-[#17120F]'
+                    : 'bg-black/10 text-[var(--ink)]'
+                }`}
+              >
+                {pastOrders.length}
+              </span>
+            </button>
           </div>
         )}
 
-        {/* Waiting-Table Dessert / Drink Upsell While Order Prepares */}
+        {/* Waiting-Table Dessert / Drink Upsell While Current Order Prepares */}
         {user &&
-          orders.some((o) => ['new', 'accepted', 'preparing'].includes(o.order_status)) &&
+          activeTab === 'current' &&
+          currentOrders.some((o) => ['new', 'accepted', 'preparing'].includes(o.order_status)) &&
           quickUpsellProducts.length > 0 &&
           onQuickAddUpsell && (
             <div className="mt-4 rounded-[20px] border border-[#F2B400]/50 bg-[#FFF9E6] p-3.5 text-xs text-[#17120F]">
-              <p className="font-extrabold uppercase text-[#A05D29]">
+              <p className="font-extrabold text-[#A05D29] uppercase">
                 While Your Order Is Preparing
               </p>
               <p className="mt-0.5 text-[11px] text-[#665B54]">
@@ -320,29 +356,69 @@ export default function OrderStatusModal({
             <PackageCheck className="mx-auto h-9 w-9 text-[var(--accent)]" />
             <p className="mt-2 text-sm font-bold">Sign in with Google to view your live orders</p>
             <p className="mt-1 text-xs text-[var(--ink-muted)]">
-              See real-time counter status (Received → Baking → Ready) and UPI UTR verification.
+              Track Current Orders in real time or view Past Orders &amp; one-tap reorder.
             </p>
             <button
+              type="button"
               onClick={onRequireSignIn}
               className="mt-4 min-h-[42px] rounded-full bg-[#0E0C0E] px-6 text-xs font-bold text-white"
             >
               Sign in with Google
             </button>
           </div>
-        ) : orders.length === 0 ? (
-          <div className="mt-5 rounded-[22px] bg-[var(--card)] p-5 text-center soft-card-shadow">
-            <Clock className="mx-auto h-8 w-8 text-[var(--ink-muted)]" />
-            <p className="mt-2 text-sm font-bold">No verified orders yet on this account</p>
-            <p className="mt-1 text-xs text-[var(--ink-muted)]">
-              Once you submit a Tray or Custom Cake order, its live kitchen status appears here.
-            </p>
+        ) : displayedOrders.length === 0 ? (
+          <div className="mt-5 rounded-[22px] bg-[var(--card)] p-6 text-center soft-card-shadow">
+            {activeTab === 'current' ? (
+              <>
+                <Clock className="mx-auto h-9 w-9 text-[var(--accent)]" />
+                <p className="mt-2 text-base font-extrabold">No active orders right now</p>
+                <p className="mt-1 text-xs text-[var(--ink-muted)]">
+                  Completed orders are kept neatly in Past Orders so your live screen stays clean.
+                </p>
+                <div className="mt-4 flex flex-wrap justify-center gap-2">
+                  {onBrowseMenu && (
+                    <button
+                      type="button"
+                      onClick={onBrowseMenu}
+                      className="inline-flex min-h-[42px] items-center gap-1.5 rounded-full bg-[#17120F] px-5 text-xs font-extrabold text-[#F2B400]"
+                    >
+                      <ShoppingBag className="h-3.5 w-3.5" />
+                      <span>Browse Fresh Menu</span>
+                    </button>
+                  )}
+                  {pastOrders.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => switchTab('past')}
+                      className="inline-flex min-h-[42px] items-center gap-1.5 rounded-full bg-[var(--surface)] px-5 text-xs font-extrabold text-[var(--ink)]"
+                    >
+                      <History className="h-3.5 w-3.5" />
+                      <span>View Past Orders ({pastOrders.length})</span>
+                    </button>
+                  )}
+                </div>
+              </>
+            ) : (
+              <>
+                <History className="mx-auto h-9 w-9 text-[var(--ink-muted)]" />
+                <p className="mt-2 text-base font-extrabold">No past orders yet</p>
+                <p className="mt-1 text-xs text-[var(--ink-muted)]">
+                  Finished orders will appear here for easy 1-tap repeat ordering.
+                </p>
+              </>
+            )}
           </div>
         ) : (
           <div className="mt-4 space-y-3">
-            {orders.map((ord) => {
+            {displayedOrders.map((ord) => {
               const st = STATUS_BADGES[ord.order_status] || STATUS_BADGES.new;
               const py = PAY_BADGES[ord.payment_status] || PAY_BADGES.unpaid_cod;
               const shortToken = String(ord.id || '').slice(-4);
+              const showPostPayReviewBtn =
+                ord.payment_status === 'paid' &&
+                !readLocalFlag(`ib_paid_review_done_${ord.id}`) &&
+                Boolean(onOpenPostPaymentReview);
+
               return (
                 <div
                   key={ord.id}
@@ -394,19 +470,34 @@ export default function OrderStatusModal({
                       )}
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
-                      {onReorder && Array.isArray(ord.items) && ord.items.length > 0 && ord.order_mode !== 'Custom Cake' && (
-                        <button
-                          type="button"
-                          onClick={() => onReorder(ord.items)}
-                          className="inline-flex min-h-[32px] items-center gap-1 rounded-full bg-[#0E0C0E] px-3 text-[11px] font-extrabold text-[#F2B400]"
-                        >
-                          <Repeat className="h-3 w-3" />
-                          <span>Order Again</span>
-                        </button>
-                      )}
+                      {onReorder &&
+                        Array.isArray(ord.items) &&
+                        ord.items.length > 0 &&
+                        ord.order_mode !== 'Custom Cake' && (
+                          <button
+                            type="button"
+                            onClick={() => onReorder(ord.items)}
+                            className="inline-flex min-h-[32px] items-center gap-1 rounded-full bg-[#0E0C0E] px-3 text-[11px] font-extrabold text-[#F2B400]"
+                          >
+                            <Repeat className="h-3 w-3" />
+                            <span>Order Again</span>
+                          </button>
+                        )}
                       <span className="font-display text-lg">Total ₹{ord.subtotal}</span>
                     </div>
                   </div>
+
+                  {/* Asked ONLY after payment is successful */}
+                  {showPostPayReviewBtn && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenPostPaymentReview(ord)}
+                      className="mt-3 flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-full bg-[#F2B400] px-4 text-xs font-extrabold text-[#17120F] shadow-sm transition hover:brightness-105"
+                    >
+                      <Sparkles className="h-3.5 w-3.5" />
+                      <span>Payment Successful · Share Review / Message Owner →</span>
+                    </button>
+                  )}
 
                   {ord.reject_reason && (
                     <p className="mt-2.5 rounded-[12px] bg-red-500/10 px-3 py-2 text-xs font-semibold text-red-700">
@@ -445,8 +536,15 @@ export default function OrderStatusModal({
           </div>
         )}
 
-        {/* Clean Single VIP Perks Launcher (opens focused full-screen popups one by one) */}
-        {user && (
+        {/* Loyalty Card Summary (only in Current Orders when Loyalty is ON) */}
+        {user && loyalty?.enabled && activeTab === 'current' && (
+          <div className="mt-4">
+            <AnimatedLoyaltyCard loyalty={loyalty} compact />
+          </div>
+        )}
+
+        {/* Uncompleted VIP Setup ONLY (hides completely once entered/enabled) */}
+        {showVipSetupCard && (
           <div className="mt-4 rounded-[22px] bg-[#17120F] p-4 text-white shadow-lg">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
@@ -454,56 +552,36 @@ export default function OrderStatusModal({
                   VIP Rewards &amp; Birthday Treat
                 </p>
                 <p className="mt-0.5 text-xs text-white/80">
-                  {birthdayOptIn
-                    ? 'Birthday gift active · Get hot-batch alerts & free annual cake surprises.'
-                    : 'Unlock your free annual birthday cake treat & fresh-batch alerts in 1 tap.'}
+                  Quick optional perk — shown only until you set or skip it once.
                 </p>
               </div>
               <div className="flex flex-wrap gap-2">
-                {onOpenVipStep ? (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => onOpenVipStep('birthday')}
-                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-[#F2B400] px-4 text-xs font-extrabold text-[#17120F]"
-                    >
-                      <Cake className="h-3.5 w-3.5" />
-                      <span>{birthdayOptIn ? 'Birthday Treat ✓' : 'Claim Birthday Gift'}</span>
-                    </button>
-                    {pushMeta?.configured && (
-                      <button
-                        type="button"
-                        onClick={() => onOpenVipStep('alerts')}
-                        className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-full px-4 text-xs font-extrabold ${
-                          custPushOn
-                            ? 'bg-emerald-600 text-white'
-                            : 'bg-white/15 text-white hover:bg-white/25'
-                        }`}
-                      >
-                        {custPushOn ? <BellRing className="h-3.5 w-3.5" /> : <Bell className="h-3.5 w-3.5" />}
-                        <span>{custPushOn ? 'Oven Alerts ON ✓' : 'Hot-Batch Alerts'}</span>
-                      </button>
-                    )}
-                  </>
-                ) : (
+                {needsBirthdaySetup && (
                   <button
                     type="button"
-                    disabled={custPushBusy}
-                    onClick={handleEnableCustomerPush}
-                    className="min-h-[38px] rounded-full bg-[#F2B400] px-4 text-xs font-extrabold text-[#17120F]"
+                    onClick={() => onOpenVipStep('birthday')}
+                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-[#F2B400] px-4 text-xs font-extrabold text-[#17120F]"
                   >
-                    {custPushBusy ? 'Enabling...' : custPushOn ? 'Alerts ON ✓' : 'Allow Offers'}
+                    <Cake className="h-3.5 w-3.5" />
+                    <span>Claim Birthday Gift</span>
+                  </button>
+                )}
+                {needsAlertsSetup && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenVipStep('alerts')}
+                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-white/15 px-4 text-xs font-extrabold text-white hover:bg-white/25"
+                  >
+                    <Bell className="h-3.5 w-3.5" />
+                    <span>Hot-Batch Alerts</span>
                   </button>
                 )}
               </div>
             </div>
-            {custPushMsg && (
-              <p className="mt-2 text-[11px] font-bold text-[#F2B400]">{custPushMsg}</p>
-            )}
           </div>
         )}
 
-        {/* Pickup Location + Maps + Honest Google Review Link */}
+        {/* Minimal Counter Location Footer */}
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-[20px] bg-[var(--card)] p-4 soft-card-shadow">
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--accent)] uppercase">
@@ -512,121 +590,15 @@ export default function OrderStatusModal({
             </div>
             <p className="mt-1 text-xs text-[var(--ink)]">{meta.shopAddress}</p>
           </div>
-          <div className="flex flex-wrap gap-2">
-            <a
-              href={meta.googleReviewUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-[#F2B400] px-4 py-2 text-xs font-extrabold text-[#17120F]"
-            >
-              <ExternalLink className="h-3.5 w-3.5" />
-              <span>Google Review</span>
-            </a>
-            <a
-              href={meta.mapsUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="min-h-[38px] shrink-0 rounded-full bg-[#0E0C0E] px-4 py-2 text-xs font-bold text-white"
-            >
-              Open Maps
-            </a>
-          </div>
+          <a
+            href={meta.mapsUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="min-h-[38px] shrink-0 rounded-full bg-[#0E0C0E] px-4 py-2 text-xs font-bold text-white"
+          >
+            Open Maps
+          </a>
         </div>
-
-        {/* Google-Compliant Private Feedback Box ("Tell the owner privately") */}
-        <form
-          onSubmit={handleFeedbackSubmit}
-          className="mt-5 rounded-[22px] bg-[var(--card)] p-4 soft-card-shadow"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <div>
-              <h3 className="text-sm font-extrabold">Tell the Owner Privately</h3>
-              <p className="text-[11px] text-[var(--ink-muted)]">
-                Direct note to Indian Bakery’s owner about quality, hygiene, or service.
-              </p>
-            </div>
-            <div className="flex gap-1">
-              {[1, 2, 3, 4, 5].map((n) => (
-                <button
-                  key={n}
-                  type="button"
-                  onClick={() => setRating(n)}
-                  aria-label={`${n} stars`}
-                  className="p-0.5"
-                >
-                  <Star
-                    className={`h-4 w-4 ${
-                      n <= rating ? 'fill-[#F2B400] text-[#F2B400]' : 'text-neutral-400'
-                    }`}
-                  />
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="mt-3 flex flex-wrap gap-1.5">
-            {['Food & Taste', 'Packaging / Eggless', 'Delivery Speed', 'Counter Service'].map((cat) => (
-              <button
-                key={cat}
-                type="button"
-                onClick={() => setCategory(cat)}
-                className={`rounded-full px-3 py-1 text-[11px] font-bold ${
-                  category === cat ? 'bg-[#0E0C0E] text-white' : 'bg-[var(--surface)] text-[var(--ink)]'
-                }`}
-              >
-                {cat}
-              </button>
-            ))}
-          </div>
-
-          <textarea
-            rows={2}
-            maxLength={500}
-            value={message}
-            onChange={(e) => {
-              setMessage(e.target.value);
-              setFbSent(false);
-            }}
-            placeholder="Share honest feedback or any order issue directly with the owner..."
-            className="mt-2.5 w-full rounded-[14px] bg-[var(--surface)] p-3 text-xs font-medium text-[var(--ink)] focus:outline-2 focus:outline-[var(--accent)]"
-          />
-
-          {fbError && <p className="mt-1.5 text-xs font-bold text-red-600">{fbError}</p>}
-
-          <AnimatePresence>
-            {fbSent && (
-              <motion.p
-                initial={{ opacity: 0, y: 4 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0 }}
-                className="mt-1.5 flex items-center gap-1.5 text-xs font-bold text-emerald-700"
-              >
-                <CheckCircle2 className="h-4 w-4" />
-                <span>Sent privately to the owner’s Admin Inbox. Thank you!</span>
-              </motion.p>
-            )}
-          </AnimatePresence>
-
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-            <a
-              href={`https://wa.me/${meta.whatsappNumber}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 hover:underline"
-            >
-              <MessageCircle className="h-3.5 w-3.5" />
-              <span>Need urgent help? WhatsApp Counter</span>
-            </a>
-
-            <button
-              type="submit"
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-[#0E0C0E] px-4 text-xs font-bold text-white"
-            >
-              <Send className="h-3.5 w-3.5" />
-              <span>Send Note Privately</span>
-            </button>
-          </div>
-        </form>
       </motion.div>
     </motion.div>
   );

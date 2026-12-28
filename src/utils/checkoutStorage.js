@@ -1,6 +1,35 @@
 const DRAFT_PREFIX = 'indian-bakery-checkout-draft-v1:';
 const PENDING_PREFIX = 'indian-bakery-pending-order-v1:';
+const CONTACT_PROFILE_KEY = 'indian-bakery-customer-profile-v1';
 const MAX_PENDING_AGE_MS = 12 * 60 * 60 * 1000; // 12 hours
+
+export function saveSavedCustomerProfile(profile) {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    const prev = loadSavedCustomerProfile() || {};
+    const name = String(profile?.name ?? prev.name ?? '').trim().slice(0, 60);
+    const phone = String(profile?.phone ?? prev.phone ?? '').replace(/\D/g, '').slice(-10);
+    localStorage.setItem(CONTACT_PROFILE_KEY, JSON.stringify({ name, phone, updatedAt: Date.now() }));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function loadSavedCustomerProfile() {
+  try {
+    if (typeof localStorage === 'undefined') return null;
+    const raw = localStorage.getItem(CONTACT_PROFILE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return null;
+    return {
+      name: String(parsed.name || '').trim(),
+      phone: String(parsed.phone || '').replace(/\D/g, '').slice(-10),
+    };
+  } catch {
+    return null;
+  }
+}
 
 export function saveCheckoutDraft(scope, draft) {
   try {
