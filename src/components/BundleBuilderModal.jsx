@@ -959,8 +959,8 @@ export default function BundleBuilderModal({
                       ? `Paused · Call ${resolveStoreMeta(storeSettings).phoneDisplay}`
                       : !isStoreOpen
                         ? 'Closed · Opens 10:00 AM'
-                        : deliveryBlockedByZoneOrHour
-                          ? 'Delivery Closed / Share GPS (≤15 km)'
+                        : notAtCounterYet
+                          ? 'Scan Table QR or Verify Shop GPS'
                           : submitting
                             ? 'Checking Stock & Price...'
                             : !user
