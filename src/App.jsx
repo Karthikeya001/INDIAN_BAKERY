@@ -10,11 +10,9 @@ import {
   DoorOpen,
   ExternalLink,
   Flame,
-  History,
   Home,
   LayoutGrid,
   MapPin,
-  MessageCircle,
   PackageCheck,
   Palette,
   Phone,
@@ -22,6 +20,7 @@ import {
   Search,
   ShoppingBag,
   Sparkles,
+  UtensilsCrossed,
   X,
 } from 'lucide-react';
 import { CATEGORIES, PRODUCTS, REAL_COMBOS, STORE_INFO } from './data/bakeryData';
@@ -110,19 +109,20 @@ export default function App() {
     }
   }, []);
 
-  // Skip the door intro on refresh ONLY when resuming an active ordering/modal flow (or /admin, /token, Table QR);
-  // keep Door Intro enabled when refreshing while browsing the homepage.
+  // Skip the door intro on refresh ONLY when resuming an active ordering/modal flow (or /admin, /token);
+  // even when scanning a Table QR, show the full website start + Table Confirmation popup cleanly.
   const [showEntrance, setShowEntrance] = useState(() => {
     if (typeof window === 'undefined') return true;
     const isAd = window.location.pathname === '/admin' || window.location.pathname === '/token';
-    const hasTable = new URLSearchParams(window.location.search).has('table');
     const resumingModal = Boolean(
       loadPendingOrderAttempt('tray') ||
         loadPendingOrderAttempt('custom_cake') ||
         ['tray', 'full_menu', 'custom_cake', 'orders', 'past_orders', 'loyalty'].includes(savedView)
     );
-    return !isAd && !hasTable && !resumingModal;
+    return !isAd && !resumingModal;
   });
+  const [tableConfirmOpen, setTableConfirmOpen] = useState(() => Boolean(tableQrCode));
+  const navScrollLockUntilRef = useRef(0);
 
   const [baseProducts, setBaseProducts] = useState(PRODUCTS);
   const [menuOverrides, setMenuOverrides] = useState({});
@@ -183,7 +183,6 @@ export default function App() {
   const [fullMenuInitialTab, setFullMenuInitialTab] = useState(() =>
     savedView === 'custom_cake' || Boolean(loadPendingOrderAttempt('custom_cake')) ? 'custom' : 'menu'
   );
-  const [readyWhatsAppUrl, setReadyWhatsAppUrl] = useState('');
   const [copiedInAppUrl, setCopiedInAppUrl] = useState(false);
   const inAppBrowserName = useMemo(() => detectInAppBrowserName(), []);
 
@@ -221,7 +220,6 @@ export default function App() {
   const [signInGateOpen, setSignInGateOpen] = useState(false);
   const [introCooldown, setIntroCooldown] = useState(false);
   const [entranceSeq, setEntranceSeq] = useState(0);
-  const pendingWhatsAppRef = useRef(null);
 
   useEffect(() => {
     try {
@@ -255,42 +253,10 @@ export default function App() {
     trackEvent('page_view');
   }, [isAdminRoute, trackEvent]);
 
-  const openWhatsAppProtected = useCallback(
-    (urlOrBuilder) => {
-      const getUrl = typeof urlOrBuilder === 'function' ? urlOrBuilder : () => urlOrBuilder;
-      if (!user) {
-        pendingWhatsAppRef.current = getUrl;
-        setSignInGateOpen(true);
-        return;
-      }
-      const url = getUrl(user);
-      if (url) {
-        trackEvent('whatsapp_open');
-        // Surface a real tapped link or open synchronously inside direct click handler
-        setReadyWhatsAppUrl(url);
-      }
-    },
-    [user, trackEvent]
-  );
-
-  const handleGateSignedIn = useCallback(
-    (verifiedUser) => {
-      setUser(verifiedUser);
-      setSignInGateOpen(false);
-      const pending = pendingWhatsAppRef.current;
-      pendingWhatsAppRef.current = null;
-      if (pending) {
-        const url = pending(verifiedUser);
-        if (url) {
-          trackEvent('whatsapp_open');
-          // Never auto-call window.open after async sign-in (iPhone Safari blocks it);
-          // show an explicit tap button instead.
-          setReadyWhatsAppUrl(url);
-        }
-      }
-    },
-    [trackEvent]
-  );
+  const handleGateSignedIn = useCallback((verifiedUser) => {
+    setUser(verifiedUser);
+    setSignInGateOpen(false);
+  }, []);
 
   // Restore server-verified HttpOnly session on load (never trusts localStorage)
   useEffect(() => {
@@ -421,7 +387,7 @@ export default function App() {
     };
   }, [refreshLiveStore]);
 
-  // Log Table QR scan + jump straight to Menu when ?table= is present
+  // Log Table QR scan while keeping customer at the full start of the website + Table Confirm popup
   useEffect(() => {
     if (!tableQrCode) return;
     fetch('/api/store', {
@@ -429,11 +395,6 @@ export default function App() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ eventType: 'table_qr_scan', tableCode: tableQrCode }),
     }).catch(() => {});
-    const t = setTimeout(() => {
-      const el = document.getElementById('browse-menu');
-      if (el) el.scrollIntoView({ behavior: 'auto' });
-    }, 550);
-    return () => clearTimeout(t);
   }, [tableQrCode]);
 
   const menuProducts = useMemo(() => {
@@ -563,6 +524,7 @@ export default function App() {
 
   useEffect(() => {
     const onScroll = () => {
+      if (Date.now() < navScrollLockUntilRef.current) return;
       const combosEl = document.getElementById('real-combos');
       const menuEl = document.getElementById('browse-menu');
       const y = window.scrollY + 180;
@@ -590,6 +552,7 @@ export default function App() {
     const isLocked =
       (showEntrance && !prefersReduced) ||
       introCooldown ||
+      Boolean(tableQrCode && tableConfirmOpen) ||
       Boolean(selectedProduct) ||
       bundleOpen ||
       orderModalOpen ||
@@ -613,6 +576,8 @@ export default function App() {
   }, [
     showEntrance,
     introCooldown,
+    tableQrCode,
+    tableConfirmOpen,
     prefersReduced,
     selectedProduct,
     bundleOpen,
@@ -826,6 +791,7 @@ export default function App() {
   };
 
   const scrollToSection = (id, navKey) => {
+    navScrollLockUntilRef.current = Date.now() + 850;
     setActiveNav(navKey);
     const el = document.getElementById(id);
     if (el) el.scrollIntoView({ behavior: prefersReduced ? 'auto' : 'smooth' });
@@ -900,12 +866,21 @@ export default function App() {
         )}
       </AnimatePresence>
 
-      {/* Single-Row Solid Clean Top Header */}
-      <motion.header
-        key={`hdr-${entranceSeq}`}
-        initial={prefersReduced ? false : { y: -18, opacity: 0 }}
-        animate={{ y: 0, opacity: 1 }}
+      {/* Single-Row Solid Clean Top Header + Smooth Reveal After Door Intro */}
+      <motion.div
+        initial={showEntrance && !prefersReduced ? { opacity: 0, scale: 0.985 } : false}
+        animate={
+          showEntrance && !prefersReduced
+            ? { opacity: 0, scale: 0.985 }
+            : { opacity: 1, scale: 1 }
+        }
         transition={{ duration: 0.55, ease: EASE_OUT }}
+        className={showEntrance && !prefersReduced ? 'pointer-events-none select-none' : ''}
+      >
+      <motion.header
+        initial={prefersReduced ? false : { y: -14, opacity: 0 }}
+        animate={showEntrance && !prefersReduced ? { y: -14, opacity: 0 } : { y: 0, opacity: 1 }}
+        transition={{ duration: 0.5, ease: EASE_OUT }}
         className="sticky top-0 z-30 border-b border-black/8 bg-[var(--canvas)]"
       >
         <div className="mx-auto flex max-w-[1200px] items-center justify-between gap-2 px-3 py-2 sm:gap-3 sm:px-4 sm:py-2.5">
@@ -964,13 +939,18 @@ export default function App() {
               return (
                 <button
                   key={item.id}
+                  type="button"
                   onClick={item.action}
-                  className="relative min-h-[38px] rounded-full px-4 text-xs font-bold transition"
+                  className="relative min-h-[38px] shrink-0 whitespace-nowrap rounded-full px-4 text-xs font-bold transition"
                 >
                   {active && (
                     <motion.span
                       layoutId="desktop-nav-pill"
-                      transition={{ duration: 0.25, ease: EASE_OUT }}
+                      transition={
+                        prefersReduced
+                          ? { duration: 0 }
+                          : { type: 'spring', stiffness: 420, damping: 32 }
+                      }
                       className="absolute inset-0 rounded-full bg-[#0E0C0E]"
                     />
                   )}
@@ -1012,19 +992,7 @@ export default function App() {
               className="hidden min-h-[42px] items-center gap-1.5 rounded-full bg-[var(--surface)] px-3.5 text-xs font-bold text-[var(--ink)] transition hover:opacity-85 sm:inline-flex"
             >
               <PackageCheck className="h-3.5 w-3.5 text-[var(--accent)]" />
-              <span>Current Orders</span>
-            </motion.button>
-
-            <motion.button
-              whileTap={PRESS_TAP}
-              onClick={() => {
-                setOrderModalTab('past');
-                setOrderModalOpen(true);
-              }}
-              className="hidden min-h-[42px] items-center gap-1.5 rounded-full bg-[var(--surface)] px-3.5 text-xs font-bold text-[var(--ink)] transition hover:opacity-85 md:inline-flex"
-            >
-              <History className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
-              <span>Past Orders</span>
+              <span>My Orders</span>
             </motion.button>
 
             {!prefersReduced && (
@@ -1191,17 +1159,15 @@ export default function App() {
 
         {/* Cinematic Steaming Table Hero Banner */}
         <CinematicWelcomeBanner
-          key={`welcome-${entranceSeq}`}
           onExploreMenu={() => scrollToSection('browse-menu', 'menu')}
           onOpenFullMenu={() => setFullMenuOpen(true)}
         />
 
         {/* Compact Theme / Mood Switcher Bar (Cleanly in page flow, keeping header slim) */}
         <motion.div
-          key={`mood-${entranceSeq}`}
           initial={prefersReduced ? false : { opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.5, delay: 0.14, ease: EASE_OUT }}
+          animate={showEntrance && !prefersReduced ? { opacity: 0, y: 12 } : { opacity: 1, y: 0 }}
+          transition={{ duration: 0.5, delay: 0.12, ease: EASE_OUT }}
           className="mx-auto flex max-w-[1200px] flex-wrap items-center justify-between gap-2 px-4 pt-3"
         >
           <div className="flex flex-wrap items-center gap-1.5">
@@ -1237,13 +1203,13 @@ export default function App() {
 
         {/* Interactive Dish Spotlight Stage (Floating Cut-outs & Colour Worlds) */}
         <HeroStage
-          key={`stage-${entranceSeq}`}
           spotlightProducts={spotlightProducts}
           activeHeroIdx={activeHeroIdx}
           setActiveHeroIdx={setActiveHeroIdx}
           lastAdded={lastAdded}
           storeStatus={storeStatus}
           storeSettings={storeSettings}
+          isRevealed={!showEntrance || prefersReduced}
           onOpenProduct={(p) => {
             trackEvent('dish_view', p?.id);
             setSelectedProduct(p);
@@ -1555,8 +1521,7 @@ export default function App() {
 
         {/* From the Kitchen + Inside Counter + Evening Invitation */}
         <KitchenAndEveningSection
-          onRequireWhatsApp={openWhatsAppProtected}
-          user={user}
+          onOpenFullMenu={() => setFullMenuOpen(true)}
           storeSettings={storeSettings}
         />
 
@@ -1576,7 +1541,7 @@ export default function App() {
                     Trusted Local Bakery & Custom Cake Counter
                   </h3>
                   <p className="mt-0.5 text-xs text-[var(--ink-muted)]">
-                    Eggless & sugar-free custom cakes via WhatsApp photo inquiry.
+                    Eggless &amp; sugar-free celebration cakes baked fresh at our counter.
                   </p>
                 </div>
               </div>
@@ -1618,18 +1583,29 @@ export default function App() {
                   Planning a Birthday or Late-Night Hangout in Padmavathi Colony?
                 </h3>
                 <p className="text-xs text-white/75">
-                  Send your custom cake photo on WhatsApp or visit beside Himalayan Restaurant.
+                  Book your Custom Cake directly on the menu or visit beside Himalayan Restaurant.
                 </p>
               </div>
             </div>
             <div className="flex flex-wrap gap-2.5">
               <button
-                onClick={() => openWhatsAppProtected(`https://wa.me/${storeMeta.whatsappNumber}`)}
-                className="flex min-h-[44px] items-center gap-2 rounded-full bg-emerald-600 px-5 text-xs font-bold text-white hover:bg-emerald-500"
+                type="button"
+                onClick={() => {
+                  setFullMenuInitialTab('custom');
+                  setFullMenuOpen(true);
+                }}
+                className="flex min-h-[44px] items-center gap-2 rounded-full bg-[#F2B400] px-5 text-xs font-extrabold text-[#17120F]"
               >
-                <MessageCircle className="h-4 w-4" />
-                <span>{user ? `WhatsApp ${storeMeta.waDisplay}` : 'Sign in & Order on WhatsApp'}</span>
+                <Sparkles className="h-4 w-4" />
+                <span>Book Custom Cake</span>
               </button>
+              <a
+                href={storeMeta.telHref}
+                className="flex min-h-[44px] items-center gap-2 rounded-full bg-white/14 px-5 text-xs font-bold text-white hover:bg-white/25"
+              >
+                <Phone className="h-4 w-4" />
+                <span>Call Counter</span>
+              </a>
               <a
                 href={storeMeta.mapsUrl}
                 target="_blank"
@@ -1643,6 +1619,7 @@ export default function App() {
           </div>
         </section>
       </main>
+      </motion.div>
 
       {/* Quiet Footer with Maps Link & FSSAI Slot */}
       <footer className="mx-auto mt-8 max-w-[1200px] border-t border-black/10 px-4 pt-6 pb-8 text-xs text-[var(--ink-muted)]">
@@ -1796,46 +1773,55 @@ export default function App() {
         )}
       </AnimatePresence>
 
-      {/* Tap-to-Open WhatsApp Ready Card (iPhone Safari safe direct link) */}
+      {/* Big Prominent Table QR Confirmation Popup (right after Entrance Door reveals!) */}
       <AnimatePresence>
-        {readyWhatsAppUrl && (
+        {tableQrCode && tableConfirmOpen && (!showEntrance || prefersReduced) && (
           <motion.div
-            initial={{ opacity: 0, y: 24 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 24 }}
-            className="fixed right-4 bottom-20 left-4 z-50 mx-auto flex max-w-md items-center justify-between gap-3 rounded-[22px] bg-[#17120F] p-3.5 text-white shadow-2xl ring-2 ring-emerald-500 sm:bottom-6"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Confirm Your Bakery Table"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-md"
           >
-            <div className="flex min-w-0 items-center gap-2.5">
-              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-white">
-                <MessageCircle className="h-5 w-5" />
-              </span>
-              <div className="min-w-0">
-                <p className="text-xs font-extrabold text-emerald-400">WhatsApp Ready</p>
-                <p className="truncate text-[11px] text-white/80">
-                  Tap the green button to open WhatsApp cleanly
-                </p>
+            <motion.div
+              initial={prefersReduced ? { opacity: 1 } : { scale: 0.9, y: 24, opacity: 0 }}
+              animate={{ scale: 1, y: 0, opacity: 1 }}
+              exit={prefersReduced ? { opacity: 0 } : { scale: 0.95, opacity: 0 }}
+              transition={{ duration: 0.32, ease: EASE_OUT }}
+              className="w-full max-w-md rounded-[32px] border-2 border-[#F2B400] bg-[#17120F] p-6 text-center text-white shadow-2xl sm:p-8"
+            >
+              <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-[#F2B400] text-[#17120F] shadow-lg">
+                <UtensilsCrossed className="h-8 w-8" />
               </div>
-            </div>
-            <div className="flex shrink-0 items-center gap-2">
-              <a
-                href={readyWhatsAppUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={() => setReadyWhatsAppUrl('')}
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-emerald-600 px-4 text-xs font-extrabold text-white"
-              >
-                <span>Open WhatsApp</span>
-                <ArrowRight className="h-3.5 w-3.5" />
-              </a>
+              <span className="mt-4 inline-block rounded-full bg-emerald-500/20 px-3.5 py-1 text-[11px] font-extrabold tracking-widest text-emerald-300 uppercase">
+                QR Verified Inside {storeMeta.shopName}
+              </span>
+              <h2 className="font-display mt-3 text-3xl uppercase sm:text-4xl">
+                {tableQrCode === 'COUNTER'
+                  ? 'You Are at the Counter!'
+                  : `You Are at Table ${tableQrCode}!`}
+              </h2>
+              <p className="mt-2 text-xs leading-relaxed text-white/80 sm:text-sm">
+                {tableQrCode === 'COUNTER'
+                  ? 'Every dish you pick goes directly to the Bakery Counter for fresh pickup.'
+                  : `All your orders will be prepared fresh and served right to Table ${tableQrCode}.`}
+              </p>
+
               <button
                 type="button"
-                aria-label="Dismiss WhatsApp prompt"
-                onClick={() => setReadyWhatsAppUrl('')}
-                className="flex h-9 w-9 items-center justify-center rounded-full bg-white/12 text-white"
+                onClick={() => setTableConfirmOpen(false)}
+                className="mt-6 flex min-h-[54px] w-full items-center justify-center gap-2 rounded-full bg-[#F2B400] px-6 text-sm font-extrabold text-[#17120F] shadow-xl transition hover:brightness-105"
               >
-                <X className="h-4 w-4" />
+                <Check className="h-5 w-5" />
+                <span>
+                  {tableQrCode === 'COUNTER'
+                    ? 'Confirm Counter & Explore Menu →'
+                    : `Confirm Table ${tableQrCode} & Explore →`}
+                </span>
               </button>
-            </div>
+            </motion.div>
           </motion.div>
         )}
       </AnimatePresence>
@@ -2002,7 +1988,6 @@ export default function App() {
         {signInGateOpen && (
           <SignInGateModal
             onClose={() => {
-              pendingWhatsAppRef.current = null;
               setSignInGateOpen(false);
             }}
             onSignedIn={handleGateSignedIn}

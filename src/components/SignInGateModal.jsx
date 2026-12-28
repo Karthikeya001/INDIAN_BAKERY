@@ -142,21 +142,21 @@ export default function SignInGateModal({ onClose, onSignedIn }) {
         </div>
 
         <h2 className="font-display mt-3 text-2xl uppercase">
-          1-Tap Google Sign-In to Send on WhatsApp
+          1-Tap Google Sign-In to Place Order
         </h2>
         <p className="mt-1.5 text-xs leading-relaxed text-[var(--ink-muted)]">
-          No OTP needed. Signing in once verifies real orders and keeps spam away from INDIAN
-          BAKERY’s WhatsApp counter—your WhatsApp order opens immediately right after.
+          No OTP needed. Signing in once verifies real table &amp; counter orders, keeps your
+          Loyalty stamps safe, and sends your order straight to the kitchen counter.
         </p>
 
         <div className="mt-4 space-y-2 rounded-[18px] bg-[var(--card)] p-3.5 text-xs soft-card-shadow">
           <div className="flex items-center gap-2 font-semibold">
             <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
-            <span>Auto-fills your name on WhatsApp orders</span>
+            <span>Auto-fills your name &amp; saves your VIP Stamp progress</span>
           </div>
           <div className="flex items-center gap-2 font-semibold">
-            <MessageCircle className="h-4 w-4 shrink-0 text-emerald-600" />
-            <span>Opens WhatsApp with your items ready to send</span>
+            <Lock className="h-4 w-4 shrink-0 text-emerald-600" />
+            <span>Sends your order directly to the Bakery Counter</span>
           </div>
         </div>
 

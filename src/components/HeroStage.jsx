@@ -14,6 +14,7 @@ export default function HeroStage({
   lastAdded,
   storeStatus,
   storeSettings,
+  isRevealed = true,
   onOpenProduct,
   onOpenBundle,
   onOpenFullMenu,
@@ -35,8 +36,14 @@ export default function HeroStage({
         <div className="min-w-0 lg:sticky lg:top-24 lg:col-span-6">
           <motion.div
             initial={prefersReduced ? { opacity: 0 } : { opacity: 0, scale: 0.96, y: 16 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            transition={{ duration: 0.7, ease: EASE_OUT }}
+            animate={
+              isRevealed
+                ? { opacity: 1, scale: 1, y: 0 }
+                : prefersReduced
+                  ? { opacity: 0 }
+                  : { opacity: 0, scale: 0.96, y: 16 }
+            }
+            transition={{ duration: 0.65, ease: EASE_OUT }}
             className="relative min-h-[380px] overflow-hidden rounded-[32px] p-5 text-white soft-card-shadow sm:min-h-[450px] sm:p-7"
             style={{
               background: `radial-gradient(circle at 50% 42%, ${product.colourWorld.light} 0%, ${product.colourWorld.dark} 100%)`,
@@ -233,8 +240,8 @@ export default function HeroStage({
         <div className="flex min-w-0 flex-col gap-3.5 sm:gap-5 lg:col-span-6 lg:pt-2">
           <motion.div
             initial={prefersReduced ? { opacity: 0 } : { opacity: 0, y: 18 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.6, delay: 0.12, ease: EASE_OUT }}
+            animate={isRevealed ? { opacity: 1, y: 0 } : { opacity: 0, y: 18 }}
+            transition={{ duration: 0.55, delay: 0.1, ease: EASE_OUT }}
             className="hidden lg:block"
           >
             <span className="inline-flex items-center gap-2 rounded-full bg-[var(--surface)] px-3.5 py-1.5 text-xs font-semibold tracking-wider text-[var(--ink)] uppercase">
@@ -254,8 +261,8 @@ export default function HeroStage({
           {/* Quick Actions: Last Added Row + Primary/Secondary Pills */}
           <motion.div
             initial={prefersReduced ? { opacity: 0 } : { opacity: 0, y: 18 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.6, delay: 0.24, ease: EASE_OUT }}
+            animate={isRevealed ? { opacity: 1, y: 0 } : { opacity: 0, y: 18 }}
+            transition={{ duration: 0.55, delay: 0.18, ease: EASE_OUT }}
             className="space-y-3"
           >
             <AnimatePresence mode="wait">
@@ -319,8 +326,8 @@ export default function HeroStage({
           {/* 4 Store Metrics (Sleek single-row strip on mobile, full cards on desktop) */}
           <motion.div
             initial={prefersReduced ? { opacity: 0 } : { opacity: 0, y: 18 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.6, delay: 0.34, ease: EASE_OUT }}
+            animate={isRevealed ? { opacity: 1, y: 0 } : { opacity: 0, y: 18 }}
+            transition={{ duration: 0.55, delay: 0.26, ease: EASE_OUT }}
             className="grid grid-cols-4 gap-1.5 sm:gap-3"
           >
             {STORE_INFO.stats.map((stat) => (

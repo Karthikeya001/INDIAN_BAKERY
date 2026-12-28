@@ -10,7 +10,6 @@ import {
   Copy,
   Lock,
   MapPin,
-  MessageCircle,
   Minus,
   Navigation,
   Plus,
@@ -34,7 +33,7 @@ import {
 } from '../utils/checkoutStorage';
 import { computeClientZone, requestCustomerLocation } from '../utils/location';
 import { EASE_OUT, PRESS_TAP } from '../utils/motion';
-import { buildDraftCopyMessage, buildWhatsAppOrderMessage } from '../utils/orderMessages';
+import { buildDraftCopyMessage } from '../utils/orderMessages';
 import { resolveStoreMeta } from '../utils/storeDisplay';
 import RollingNumber from './RollingNumber';
 import UpiQrCard from './UpiQrCard';
@@ -119,7 +118,6 @@ export default function BundleBuilderModal({
   const [pendingUpiOrder, setPendingUpiOrder] = useState(() => initialPending?.order || null);
   const [serverPaymentQr, setServerPaymentQr] = useState(() => initialPending?.paymentQr || null);
   const [upiUtr, setUpiUtr] = useState(() => initialPending?.upiUtr || '');
-  const [readyWhatsAppOrder, setReadyWhatsAppOrder] = useState(null);
 
   const [gps, setGps] = useState(null);
   const [gpsBusy, setGpsBusy] = useState(false);
@@ -229,13 +227,12 @@ export default function BundleBuilderModal({
   const stepIndex = stepList.indexOf(step);
 
   const stepHeading = useMemo(() => {
-    if (readyWhatsAppOrder) return `Order Sent · #${String(readyWhatsAppOrder.order.id).slice(-4)}`;
     if (pendingUpiOrder) return `Complete Payment · #${String(pendingUpiOrder.id).slice(-4)}`;
     if (step === 'tray') return '1. Check Your Tray';
     if (step === 'location') return hasScannedTableQr ? '2. Table Confirmed' : '2. Confirm You’re Inside';
     if (step === 'dining') return '3. Eat Here or Take Away?';
     return '4. Confirm & Send to Counter';
-  }, [step, hasScannedTableQr, readyWhatsAppOrder, pendingUpiOrder]);
+  }, [step, hasScannedTableQr, pendingUpiOrder]);
 
   const handleDetectGps = async () => {
     setGpsBusy(true);
@@ -356,17 +353,6 @@ export default function BundleBuilderModal({
 
       if (onOrderCreated) onOrderCreated(data.order);
 
-      const meta = resolveStoreMeta(storeSettings);
-      const waText = buildWhatsAppOrderMessage({
-        order: data.order,
-        customerName: cleanName,
-        customerPhone: digitsPhone,
-        tableNumber: tableNumber.trim(),
-        guestCount: orderMode === 'Dine-In' ? guestCount : 1,
-        diningPreference,
-        locationClaim: zoneInfo.label,
-      });
-      const waUrl = `https://wa.me/${meta.whatsappNumber}?text=${encodeURIComponent(waText)}`;
       clearCheckoutDraft('tray');
       if (onCelebrateOrder) {
         setFlightState('sending');
@@ -374,21 +360,19 @@ export default function BundleBuilderModal({
           setFlightState('sent');
           setTimeout(() => {
             setFlightState('idle');
-            onCelebrateOrder({ order: data.order, waUrl });
+            onCelebrateOrder({ order: data.order, waUrl: '' });
           }, 550);
         }, 450);
         return;
       }
-      setReadyWhatsAppOrder({
-        order: data.order,
-        waUrl,
-        summaryPayload: {
+      if (onProceedToOrder) {
+        onProceedToOrder({
           order: data.order,
           subtotal: data.order.subtotal,
           orderMode,
           customerName: cleanName,
-        },
-      });
+        });
+      }
     } catch {
       setFormError('Network error while creating your order. Please try again.');
     } finally {
@@ -424,17 +408,6 @@ export default function BundleBuilderModal({
       }
 
       if (onOrderCreated) onOrderCreated(data.order);
-      const meta = resolveStoreMeta(storeSettings);
-      const waText = buildWhatsAppOrderMessage({
-        order: data.order,
-        customerName: data.order.customer_name,
-        customerPhone: data.order.customer_phone,
-        tableNumber: data.order.table_number,
-        guestCount: data.order.guest_count,
-        diningPreference: data.order.dining_preference,
-        locationClaim: zoneInfo.label,
-      });
-      const waUrl = `https://wa.me/${meta.whatsappNumber}?text=${encodeURIComponent(waText)}`;
 
       clearPendingOrderAttempt('tray');
       clearCheckoutDraft('tray');
@@ -447,21 +420,19 @@ export default function BundleBuilderModal({
           setFlightState('sent');
           setTimeout(() => {
             setFlightState('idle');
-            onCelebrateOrder({ order: data.order, waUrl });
+            onCelebrateOrder({ order: data.order, waUrl: '' });
           }, 550);
         }, 450);
         return;
       }
-      setReadyWhatsAppOrder({
-        order: data.order,
-        waUrl,
-        summaryPayload: {
+      if (onProceedToOrder) {
+        onProceedToOrder({
           order: data.order,
           subtotal: data.order.subtotal,
           orderMode: data.order.order_mode,
           customerName: data.order.customer_name,
-        },
-      });
+        });
+      }
     } catch {
       setFormError('Network error while attaching UTR. Please open My Orders to retry.');
     } finally {
@@ -489,7 +460,7 @@ export default function BundleBuilderModal({
         {/* Top Row + Step Indicator */}
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
-            {!pendingUpiOrder && !readyWhatsAppOrder && (
+            {!pendingUpiOrder && (
               <div className="flex items-center gap-1.5">
                 {stepList.map((s, idx) => (
                   <span
@@ -505,7 +476,7 @@ export default function BundleBuilderModal({
               </div>
             )}
             <div className="mt-1.5 flex items-center gap-2">
-              {step !== 'tray' && !pendingUpiOrder && !readyWhatsAppOrder && (
+              {step !== 'tray' && !pendingUpiOrder && (
                 <button
                   type="button"
                   onClick={() => {
@@ -547,7 +518,7 @@ export default function BundleBuilderModal({
         </div>
 
         {/* Store Closed Alert */}
-        {!isStoreOpen && !pendingUpiOrder && !readyWhatsAppOrder && (
+        {!isStoreOpen && !pendingUpiOrder && (
           <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-[16px] bg-amber-500/15 px-4 py-3 text-xs font-semibold text-amber-900">
             <div className="flex min-w-0 items-center gap-2.5">
               <AlertCircle className="h-4 w-4 shrink-0" />
@@ -560,7 +531,7 @@ export default function BundleBuilderModal({
           </div>
         )}
 
-        {/* Fallback Ready WhatsApp Screen */}
+        {/* Animated Order-to-Counter Sending State */}
         {flightState !== 'idle' ? (
           <motion.div
             initial={{ opacity: 0, scale: 0.94 }}
@@ -600,40 +571,6 @@ export default function BundleBuilderModal({
                 : 'Ringing counter alarm & locking your order token'}
             </p>
           </motion.div>
-        ) : readyWhatsAppOrder ? (
-          <div className="mt-5 space-y-4">
-            <div className="rounded-[22px] border border-emerald-600/35 bg-emerald-500/12 p-5 text-xs">
-              <p className="flex items-center gap-2 text-sm font-extrabold text-emerald-900">
-                <CheckCircle2 className="h-5 w-5 text-emerald-600" />
-                <span>Token #{String(readyWhatsAppOrder.order.id).slice(-4)} Created!</span>
-              </p>
-              <p className="mt-1.5 leading-relaxed text-[var(--ink-muted)]">
-                Your order is saved on the server for ₹{readyWhatsAppOrder.order.subtotal}.
-              </p>
-            </div>
-            <div className="flex flex-col gap-2.5 sm:flex-row">
-              <a
-                href={readyWhatsAppOrder.waUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex min-h-[52px] flex-1 items-center justify-center gap-2 rounded-full bg-emerald-600 px-5 py-3 text-sm font-extrabold text-white shadow-lg"
-              >
-                <MessageCircle className="h-4 w-4" />
-                <span>Tap to Open WhatsApp</span>
-              </a>
-              <button
-                type="button"
-                onClick={() => {
-                  const summary = readyWhatsAppOrder.summaryPayload;
-                  setReadyWhatsAppOrder(null);
-                  if (onProceedToOrder) onProceedToOrder(summary);
-                }}
-                className="min-h-[52px] rounded-full bg-[var(--surface)] px-5 text-xs font-extrabold text-[var(--ink)]"
-              >
-                Track in My Orders
-              </button>
-            </div>
-          </div>
         ) : pendingUpiOrder ? (
           <div className="mt-5 space-y-4">
             <div className="rounded-[20px] border border-emerald-600/30 bg-emerald-500/10 p-4 text-xs">
@@ -667,7 +604,7 @@ export default function BundleBuilderModal({
                 onClick={handleSubmitUtr}
                 className="flex min-h-[50px] flex-1 items-center justify-center gap-2 rounded-full bg-emerald-600 px-5 py-3 text-sm font-bold text-white shadow-lg"
               >
-                <MessageCircle className="h-4 w-4" />
+                <CheckCircle2 className="h-4 w-4" />
                 <span>{submitting ? 'Submitting UTR...' : 'Submit UTR & Notify Counter'}</span>
               </motion.button>
               <button

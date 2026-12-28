@@ -35,8 +35,9 @@ import AdminSettingsTab from './AdminSettingsTab';
 import AdminActivityDrawer from './AdminActivityDrawer';
 import AdminPhonePreview from './AdminPhonePreview';
 import TableQrGalleryModal from './TableQrGalleryModal';
+import { getConfirmableNewOrders } from '../utils/counterAlerts';
 import { EASE_OUT } from '../utils/motion';
-import { playOrderChime } from '../utils/sound';
+import { playOrderChime, unlockOrderChime } from '../utils/sound';
 
 const TABS = [
   { id: 'home', label: 'Home', icon: Home },
@@ -303,6 +304,22 @@ export default function AdminDashboard({
     () => (data?.orders || []).filter((o) => o.order_status === 'new').length,
     [data]
   );
+  const confirmableNewOrders = useMemo(
+    () => getConfirmableNewOrders(data?.orders || []),
+    [data]
+  );
+  const prevNewAlertCountRef = useRef(0);
+  useEffect(() => {
+    if (confirmableNewOrders.length > prevNewAlertCountRef.current) {
+      playOrderChime();
+    }
+    prevNewAlertCountRef.current = confirmableNewOrders.length;
+  }, [confirmableNewOrders]);
+  useEffect(() => {
+    const onUnlock = () => unlockOrderChime();
+    window.addEventListener('pointerdown', onUnlock, { passive: true });
+    return () => window.removeEventListener('pointerdown', onUnlock);
+  }, []);
   const unresolvedFeedbackCount = useMemo(
     () => (data?.feedback || []).filter((f) => !f.resolved).length,
     [data]
@@ -679,6 +696,39 @@ export default function AdminDashboard({
               Add <code>SUPABASE_URL</code> and <code>SUPABASE_SERVICE_ROLE_KEY</code> to Vercel
               Environment Variables and run <code>supabase_schema.sql</code> in Supabase SQL Editor.
             </p>
+          </div>
+        )}
+
+        {confirmableNewOrders.length > 0 && (
+          <div
+            role="status"
+            className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-[22px] border-2 border-[#F2B400] bg-[#17120F] px-5 py-3.5 text-white shadow-xl"
+          >
+            <div className="flex min-w-0 items-center gap-3">
+              <span className="flex h-10 w-10 shrink-0 animate-pulse items-center justify-center rounded-full bg-[#F2B400] text-[#17120F]">
+                <Bell className="h-5 w-5" />
+              </span>
+              <div className="min-w-0">
+                <p className="text-[11px] font-extrabold tracking-widest text-[#F2B400] uppercase">
+                  New Customer Order Live ({confirmableNewOrders.length})
+                </p>
+                <p className="truncate text-xs font-extrabold">
+                  Token #{String(confirmableNewOrders[0].id || '').slice(-4)} ·{' '}
+                  {confirmableNewOrders[0].table_number || confirmableNewOrders[0].order_mode} ·{' '}
+                  {confirmableNewOrders[0].customer_name} · ₹{confirmableNewOrders[0].subtotal}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setTab('orders');
+                setOrderFilter('all');
+              }}
+              className="min-h-[38px] rounded-full bg-[#F2B400] px-4 text-xs font-extrabold text-[#17120F]"
+            >
+              View Order →
+            </button>
           </div>
         )}
 

@@ -1,6 +1,6 @@
 import React from 'react';
 import { motion, useReducedMotion } from 'framer-motion';
-import { Clock, Flame, MapPin, MessageCircle, Sparkles } from 'lucide-react';
+import { Clock, Flame, MapPin, ShoppingBag, Sparkles } from 'lucide-react';
 import { STORE_INFO } from '../data/bakeryData';
 import { EASE_OUT, PRESS_TAP } from '../utils/motion';
 import { resolveStoreMeta } from '../utils/storeDisplay';
@@ -130,7 +130,7 @@ export function CinematicWelcomeBanner({ onExploreMenu, onOpenFullMenu }) {
   );
 }
 
-export function KitchenAndEveningSection({ onRequireWhatsApp, user, storeSettings }) {
+export function KitchenAndEveningSection({ onOpenFullMenu, storeSettings }) {
   const prefersReduced = useReducedMotion();
   const meta = resolveStoreMeta(storeSettings);
 
@@ -251,16 +251,16 @@ export function KitchenAndEveningSection({ onRequireWhatsApp, user, storeSetting
               {meta.shortAddress} · Free street parking outside
             </p>
             <div className="mt-3 flex flex-wrap gap-2">
-              <button
-                onClick={() =>
-                  onRequireWhatsApp &&
-                  onRequireWhatsApp(`https://wa.me/${meta.whatsappNumber}`)
-                }
-                className="flex min-h-[40px] items-center gap-1.5 rounded-full bg-emerald-600 px-4 text-xs font-bold text-white hover:bg-emerald-500"
-              >
-                <MessageCircle className="h-3.5 w-3.5" />
-                <span>{user ? 'WhatsApp Order' : 'Sign in & WhatsApp'}</span>
-              </button>
+              {onOpenFullMenu && (
+                <button
+                  type="button"
+                  onClick={onOpenFullMenu}
+                  className="flex min-h-[40px] items-center gap-1.5 rounded-full bg-[#F2B400] px-4 text-xs font-extrabold text-[#17120F] hover:brightness-105"
+                >
+                  <ShoppingBag className="h-3.5 w-3.5" />
+                  <span>Explore Full Menu</span>
+                </button>
+              )}
               <a
                 href={meta.mapsUrl}
                 target="_blank"

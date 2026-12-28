@@ -424,7 +424,7 @@ export default function ProductDetailModal({
               >
                 <ShoppingBag className="h-3.5 w-3.5 shrink-0" />
                 <span className="truncate">
-                  {cartCount > 0 ? `Order Tray (${cartCount + 1})` : 'Order on WhatsApp'}
+                  {cartCount > 0 ? `Order Tray (${cartCount + 1})` : 'Add & Open Tray'}
                 </span>
               </motion.button>
             </div>

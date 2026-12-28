@@ -17,6 +17,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { EASE_OUT } from '../utils/motion';
+import LiveTableFloorBoard from './LiveTableFloorBoard';
 import RollingNumber from './RollingNumber';
 
 const SHOP_MODES = [
@@ -127,6 +128,16 @@ export default function AdminHomeTab({
 
   return (
     <div className="space-y-5">
+      {/* 0. Visual 4-Table Seated / Occupied / Paid Live Floor Screen */}
+      <LiveTableFloorBoard
+        orders={orders}
+        savedTableQrs={settings?.saved_table_qrs || []}
+        savingKey={savingKey}
+        allowQuickActions={true}
+        onRunAction={(payload) => onRunAction(payload, 'Updated table order')}
+        onSelectOrder={() => onJumpOrders('all')}
+      />
+
       {/* 1. Primary Shopkeeper Tactical Switches (Espresso Control Card) */}
       <section className="rounded-[28px] bg-[#17120F] p-4 text-white shadow-xl sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-2">

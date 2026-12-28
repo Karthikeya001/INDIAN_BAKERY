@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -19,11 +19,14 @@ import {
   Smartphone,
   WifiOff,
 } from 'lucide-react';
+import { getConfirmableNewOrders } from '../utils/counterAlerts';
 import { registerAppServiceWorker, subscribeDevicePush } from '../utils/pwaInstall';
+import { playOrderChime, unlockOrderChime } from '../utils/sound';
 import AdminMenuTab from './AdminMenuTab';
 import AdminOrdersTab from './AdminOrdersTab';
 import AdminSettingsTab from './AdminSettingsTab';
 import GoogleOneTap from './GoogleOneTap';
+import LiveTableFloorBoard from './LiveTableFloorBoard';
 import PwaInstallGuideModal from './PwaInstallGuideModal';
 import TableQrGalleryModal from './TableQrGalleryModal';
 
@@ -57,8 +60,21 @@ export default function OwnerPwa({
   const [deferredPrompt, setDeferredPrompt] = useState(null);
   const [installOpen, setInstallOpen] = useState(false);
   const [qrModalOpen, setQrModalOpen] = useState(false);
+  const prevNewOrderCountRef = useRef(0);
 
   const isOwner = Boolean(user?.isOwner);
+  const confirmableNewOrders = useMemo(
+    () => getConfirmableNewOrders(data?.orders || []),
+    [data?.orders]
+  );
+
+  useEffect(() => {
+    const count = confirmableNewOrders.length;
+    if (count > prevNewOrderCountRef.current) {
+      playOrderChime();
+    }
+    prevNewOrderCountRef.current = count;
+  }, [confirmableNewOrders]);
 
   const fetchSnapshot = async ({ silent = false } = {}) => {
     if (!silent) {
@@ -152,8 +168,15 @@ export default function OwnerPwa({
     fetchSnapshot();
     const pollId = setInterval(() => {
       if (document.visibilityState === 'visible') fetchSnapshot({ silent: true });
-    }, 20000);
-    return () => clearInterval(pollId);
+    }, 10000);
+    const onUnlockAudio = () => {
+      unlockOrderChime();
+    };
+    window.addEventListener('pointerdown', onUnlockAudio, { passive: true });
+    return () => {
+      clearInterval(pollId);
+      window.removeEventListener('pointerdown', onUnlockAudio);
+    };
   }, [isOwner]);
 
   const runAction = async (payload, successMsg, _undo, customKey) => {
@@ -530,8 +553,54 @@ export default function OwnerPwa({
           </div>
         )}
 
+        {confirmableNewOrders.length > 0 && (
+          <div
+            role="status"
+            className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-[22px] border-2 border-[#F2B400] bg-[#17120F] px-5 py-3.5 text-white shadow-xl"
+          >
+            <div className="flex min-w-0 items-center gap-3">
+              <span className="flex h-10 w-10 shrink-0 animate-pulse items-center justify-center rounded-full bg-[#F2B400] text-[#17120F]">
+                <BellRing className="h-5 w-5" />
+              </span>
+              <div className="min-w-0">
+                <p className="text-[11px] font-extrabold tracking-widest text-[#F2B400] uppercase">
+                  New Customer Order Live ({confirmableNewOrders.length})
+                </p>
+                <p className="truncate text-xs font-extrabold">
+                  Token #{String(confirmableNewOrders[0].id || '').slice(-4)} ·{' '}
+                  {confirmableNewOrders[0].table_number || confirmableNewOrders[0].order_mode} ·{' '}
+                  {confirmableNewOrders[0].customer_name} · ₹{confirmableNewOrders[0].subtotal}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setTab('orders');
+                setOrderFilter('all');
+              }}
+              className="min-h-[38px] rounded-full bg-[#F2B400] px-4 text-xs font-extrabold text-[#17120F]"
+            >
+              View Order →
+            </button>
+          </div>
+        )}
+
         {tab === 'overview' && data && (
           <div className="space-y-4">
+            {/* 0. LIVE 4-TABLE VISUAL FLOOR SCREEN */}
+            <LiveTableFloorBoard
+              orders={data.orders || []}
+              savedTableQrs={data.settings?.saved_table_qrs || []}
+              savingKey={savingId}
+              allowQuickActions={true}
+              onRunAction={(payload) => runAction(payload, 'Updated table order')}
+              onSelectOrder={() => {
+                setTab('orders');
+                setOrderFilter('all');
+              }}
+            />
+
             {/* 1. TODAY'S MONEY RECEIVED */}
             <section className="rounded-[26px] bg-[#17120F] p-5 text-white shadow-xl">
               <div className="flex flex-wrap items-center justify-between gap-3">

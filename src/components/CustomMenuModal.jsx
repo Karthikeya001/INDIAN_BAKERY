@@ -7,7 +7,6 @@ import {
   CheckCircle2,
   ListFilter,
   MapPin,
-  MessageCircle,
   Navigation,
   PackageCheck,
   Phone,
@@ -31,7 +30,7 @@ import {
 } from '../utils/checkoutStorage';
 import { computeClientZone, requestCustomerLocation } from '../utils/location';
 import { EASE_OUT, PRESS_TAP, SPRING_POP } from '../utils/motion';
-import { buildWhatsAppOrderMessage, getIstTodayDateString } from '../utils/orderMessages';
+import { getIstTodayDateString } from '../utils/orderMessages';
 import { resolveStoreMeta } from '../utils/storeDisplay';
 import RollingNumber from './RollingNumber';
 import UpiQrCard from './UpiQrCard';
@@ -166,7 +165,6 @@ export default function CustomMenuModal({
     () => initialPendingCake?.paymentQr || null
   );
   const [upiUtr, setUpiUtr] = useState(() => initialPendingCake?.upiUtr || '');
-  const [readyCakeWhatsApp, setReadyCakeWhatsApp] = useState(null);
   const [cakeIdempotencyKey, setCakeIdempotencyKey] = useState(() =>
     typeof crypto !== 'undefined' && crypto.randomUUID
       ? crypto.randomUUID()
@@ -436,13 +434,6 @@ export default function CustomMenuModal({
       }
       if (onOrderCreated) onOrderCreated(data.order);
 
-      const waText = `${buildWhatsAppOrderMessage({
-        order: data.order,
-        customerName: user.name,
-        customerPhone: data.order.customer_phone,
-      })}\n\n_(Sending cake design / reference photo right here!)_`;
-      const meta = resolveStoreMeta(storeSettings);
-      const waUrl = `https://wa.me/${meta.whatsappNumber}?text=${encodeURIComponent(waText)}`;
       clearPendingOrderAttempt('custom_cake');
       clearCheckoutDraft('custom_cake');
       setPendingCakeOrder(null);
@@ -458,12 +449,12 @@ export default function CustomMenuModal({
           setCakeFlightPhase('sent');
           setTimeout(() => {
             setCakeFlightPhase('idle');
-            onCelebrateOrder({ order: data.order, waUrl });
+            onCelebrateOrder({ order: data.order, waUrl: '' });
           }, 520);
         }, 420);
         return;
       }
-      setReadyCakeWhatsApp({ order: data.order, waUrl });
+      onClose();
     } catch {
       setCakeError('Network error submitting custom cake UTR.');
     } finally {
@@ -612,7 +603,7 @@ export default function CustomMenuModal({
                 <p className="text-xs font-semibold text-[var(--ink-muted)]">
                   Showing <span className="font-bold text-[var(--ink)]">{totalVisibleItems}</span>{' '}
                   counter items — tap <span className="font-bold text-[var(--ink)]">+ Add</span> on
-                  any dish to build your WhatsApp order.
+                  any dish to add to your order Tray.
                 </p>
 
                 {/* Interactive Category Sections */}
@@ -1109,38 +1100,6 @@ export default function CustomMenuModal({
                 )}
 
                 {/* Send Custom Cake Inquiry Actions */}
-                {readyCakeWhatsApp ? (
-                  <div className="space-y-3 rounded-[20px] border border-emerald-600/35 bg-emerald-500/12 p-4 text-xs">
-                    <p className="flex items-center gap-2 font-extrabold text-emerald-900">
-                      <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-                      <span>Cake Booking {readyCakeWhatsApp.order.id} UTR Saved!</span>
-                    </p>
-                    <p className="text-[var(--ink-muted)]">
-                      Tap below to open WhatsApp directly and share your cake reference photo.
-                    </p>
-                    <div className="flex flex-col gap-2 sm:flex-row">
-                      <a
-                        href={readyCakeWhatsApp.waUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-full bg-emerald-600 px-5 text-xs font-extrabold text-white shadow-lg"
-                      >
-                        <MessageCircle className="h-4 w-4" />
-                        <span>Tap to Send Photo on WhatsApp</span>
-                      </a>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setReadyCakeWhatsApp(null);
-                          onClose();
-                        }}
-                        className="min-h-[48px] rounded-full bg-white px-4 text-xs font-bold text-[#17120F]"
-                      >
-                        Done
-                      </button>
-                    </div>
-                  </div>
-                ) : (
                   <div className="flex flex-col gap-2.5 pt-1 sm:flex-row">
                     {pendingCakeOrder ? (
                       <button
@@ -1148,11 +1107,11 @@ export default function CustomMenuModal({
                         onClick={handleSubmitCakeUtr}
                         className="flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-full bg-emerald-600 px-5 text-xs font-bold text-white shadow-lg hover:bg-emerald-500 disabled:opacity-50"
                       >
-                        <MessageCircle className="h-4 w-4" />
+                        <CheckCircle2 className="h-4 w-4" />
                         <span>
                           {cakeSubmitting
                             ? 'Submitting UTR...'
-                            : 'Submit UTR & Get WhatsApp Link'}
+                            : 'Submit UTR & Send to Counter'}
                         </span>
                       </button>
                     ) : (
@@ -1161,7 +1120,7 @@ export default function CustomMenuModal({
                         onClick={handleCreateCustomCakeOrder}
                         className="flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-full bg-emerald-600 px-5 text-xs font-bold text-white shadow-lg hover:bg-emerald-500 disabled:opacity-50"
                       >
-                        <MessageCircle className="h-4 w-4" />
+                        <Cake className="h-4 w-4" />
                         <span>
                           {cakeSubmitting
                             ? 'Checking Schedule & Price...'
@@ -1179,7 +1138,6 @@ export default function CustomMenuModal({
                       <span>Call {resolveStoreMeta(storeSettings).phoneDisplay}</span>
                     </a>
                   </div>
-                )}
               </motion.div>
             ) : (
               <motion.div
@@ -1305,13 +1263,11 @@ export default function CustomMenuModal({
                         </p>
                       </div>
                       <a
-                        href={`https://wa.me/${meta.whatsappNumber}?text=${encodeURIComponent(bulkMsg)}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex min-h-[48px] items-center gap-2 rounded-full bg-emerald-600 px-5 text-xs font-extrabold text-white shadow-lg"
+                        href={meta.telHref}
+                        className="inline-flex min-h-[48px] items-center gap-2 rounded-full bg-[#F2B400] px-5 text-xs font-extrabold text-[#17120F] shadow-lg"
                       >
-                        <MessageCircle className="h-4 w-4" />
-                        <span>Request Bulk Rate on WhatsApp</span>
+                        <Phone className="h-4 w-4" />
+                        <span>Call Counter ({meta.phoneDisplay})</span>
                       </a>
                     </div>
                   );
@@ -1351,7 +1307,7 @@ export default function CustomMenuModal({
                   }}
                   className="flex min-h-[42px] items-center gap-2 rounded-full bg-white px-5 text-xs font-extrabold text-[#0E0C0E] shadow-md"
                 >
-                  <span>Review & Send on WhatsApp</span>
+                  <span>Review Tray &amp; Order</span>
                   <ArrowRight className="h-4 w-4" />
                 </motion.button>
               </div>

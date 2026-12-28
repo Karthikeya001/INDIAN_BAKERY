@@ -6,7 +6,6 @@ import {
   CheckCircle2,
   ExternalLink,
   Gift,
-  MessageCircle,
   PackageCheck,
   Plus,
   Send,
@@ -44,7 +43,6 @@ function setLocalFlag(key) {
 
 export default function PostOrderExperienceModal({
   order = null,
-  waUrl = '',
   initialStep = null, // 'reward' | 'loyalty' | 'birthday' | 'alerts' | 'review'
   user,
   storeSettings,
@@ -381,18 +379,6 @@ export default function PostOrderExperienceModal({
                     Number(order.subtotal || 0) >= Number(loyaltyObj.minOrderSubtotal || 200)
                 )}
               />
-
-              {waUrl && (
-                <a
-                  href={waUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex min-h-[50px] w-full items-center justify-center gap-2 rounded-full bg-emerald-600 px-5 text-sm font-extrabold text-white shadow-lg transition hover:bg-emerald-500"
-                >
-                  <MessageCircle className="h-4 w-4" />
-                  <span>Send Order Copy on WhatsApp</span>
-                </a>
-              )}
 
               {quickUpsellProducts.length > 0 && onQuickAddUpsell && (
                 <div className="rounded-[24px] border border-white/12 bg-white/6 p-4">
@@ -757,15 +743,9 @@ export default function PostOrderExperienceModal({
                   </p>
                 ) : (
                   <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-                    <a
-                      href={`https://wa.me/${meta.whatsappNumber}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-300 hover:underline"
-                    >
-                      <MessageCircle className="h-3.5 w-3.5" />
-                      <span>Urgent? WhatsApp Counter</span>
-                    </a>
+                    <span className="text-[11px] font-semibold text-white/55">
+                      Direct private note to Bakery Owner
+                    </span>
                     <button
                       type="submit"
                       disabled={privBusy}

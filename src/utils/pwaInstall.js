@@ -45,11 +45,67 @@ export async function requestCounterWakeLock() {
   }
 }
 
+async function waitForReadyServiceWorker(swPath, scope = '/') {
+  const reg = await navigator.serviceWorker.register(swPath, {
+    scope,
+    updateViaCache: 'none',
+  });
+  try {
+    await reg.update();
+  } catch {
+    // ignore transient update failure
+  }
+  if (reg.active) return reg;
+  const ready = await Promise.race([
+    navigator.serviceWorker.ready,
+    new Promise((resolve) => setTimeout(() => resolve(reg), 3500)),
+  ]);
+  return ready || reg;
+}
+
+function formatPushErrorMessage(err) {
+  const msg = String(err?.message || err || '');
+  if (msg === 'PUSH_TIMEOUT' || /push service error|AbortError/i.test(msg)) {
+    return 'This browser blocked Google Push Alerts (common on Brave unless Settings → Privacy → Use Google services for push messaging is ON, or in Private/Incognito tabs). Your live on-screen order alerts will still work whenever Indian Bakery is open!';
+  }
+  return msg || 'Push notifications are unavailable right now. Tap Continue to use live on-screen alerts.';
+}
+
+async function subscribeWithFreshRetry(reg, cleanPublicKey) {
+  const appServerKey = urlBase64ToUint8Array(cleanPublicKey);
+  try {
+    return await Promise.race([
+      reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: appServerKey,
+      }),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('PUSH_TIMEOUT')), 6000)),
+    ]);
+  } catch (err) {
+    // Clear potentially stale subscription on AbortError / InvalidStateError and retry once
+    if (/push service error|AbortError|InvalidStateError/i.test(String(err?.message || err || ''))) {
+      const stale = await reg.pushManager.getSubscription().catch(() => null);
+      if (stale) {
+        await stale.unsubscribe().catch(() => {});
+        return await Promise.race([
+          reg.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: appServerKey,
+          }),
+          new Promise((_, reject) => setTimeout(() => reject(new Error('PUSH_TIMEOUT')), 5500)),
+        ]);
+      }
+    }
+    throw err;
+  }
+}
+
 export async function subscribeDevicePush({ swPath, scope, appKind, publicVapidKey }) {
   if (typeof window === 'undefined' || !('Notification' in window) || !('serviceWorker' in navigator)) {
     return { ok: false, error: 'Push notifications are not supported in this browser.' };
   }
-  if (!publicVapidKey) {
+  const cleanPublicKey = String(publicVapidKey || '').trim().replace(/^['"]|['"]$/g, '');
+  if (!cleanPublicKey) {
     return {
       ok: false,
       error: 'Push keys (VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY) are not configured on Vercel yet.',
@@ -64,17 +120,18 @@ export async function subscribeDevicePush({ swPath, scope, appKind, publicVapidK
     };
   }
 
-  const reg = (await registerAppServiceWorker({ swPath, scope })) || (await navigator.serviceWorker.ready);
+  const reg = await waitForReadyServiceWorker(swPath, scope);
   if (!reg || !reg.pushManager) {
     return { ok: false, error: 'Service worker push manager is unavailable (on iPhone, install to Home Screen first).' };
   }
 
   let sub = await reg.pushManager.getSubscription();
   if (!sub) {
-    sub = await reg.pushManager.subscribe({
-      userVisibleOnly: true,
-      applicationServerKey: urlBase64ToUint8Array(publicVapidKey),
-    });
+    try {
+      sub = await subscribeWithFreshRetry(reg, cleanPublicKey);
+    } catch (err) {
+      return { ok: false, error: formatPushErrorMessage(err) };
+    }
   }
 
   const res = await fetch('/api/admin', {
@@ -94,22 +151,6 @@ export async function subscribeDevicePush({ swPath, scope, appKind, publicVapidK
   return { ok: true, subscription: sub };
 }
 
-/**
- * Waits cleanly until a freshly registered Service Worker is active so PushManager.subscribe()
- * never throws "Subscription failed - no active Service Worker".
- */
-async function waitForActiveServiceWorker(swPath, scope = '/') {
-  const reg = await navigator.serviceWorker.register(swPath, { scope });
-  if (reg.active) return reg;
-
-  const deadline = Date.now() + 2600;
-  while (Date.now() < deadline) {
-    if (reg.active) return reg;
-    await new Promise((r) => setTimeout(r, 140));
-  }
-  return reg;
-}
-
 export async function subscribeCustomerOfferPush({ publicVapidKey }) {
   if (
     typeof window === 'undefined' ||
@@ -122,7 +163,8 @@ export async function subscribeCustomerOfferPush({ publicVapidKey }) {
       error: 'On iPhone: tap Share → Add to Home Screen first to turn on phone notifications.',
     };
   }
-  if (!publicVapidKey) {
+  const cleanPublicKey = String(publicVapidKey || '').trim().replace(/^['"]|['"]$/g, '');
+  if (!cleanPublicKey) {
     return { ok: false, error: 'Offer notifications are not configured on the server yet.' };
   }
 
@@ -134,38 +176,20 @@ export async function subscribeCustomerOfferPush({ publicVapidKey }) {
     };
   }
 
-  const activeReg = await waitForActiveServiceWorker('/customer-sw.js', '/');
+  const activeReg = await waitForReadyServiceWorker('/customer-sw.js', '/');
   if (!activeReg || !activeReg.active || !activeReg.pushManager) {
     return {
       ok: false,
-      error: 'Service worker is still finishing setup — tap once more or tap Maybe later.',
+      error: 'Service worker is still finishing setup — tap once more or tap Continue.',
     };
   }
 
   let sub = await activeReg.pushManager.getSubscription();
   if (!sub) {
     try {
-      sub = await Promise.race([
-        activeReg.pushManager.subscribe({
-          userVisibleOnly: true,
-          applicationServerKey: urlBase64ToUint8Array(publicVapidKey),
-        }),
-        new Promise((_, reject) =>
-          setTimeout(() => reject(new Error('PUSH_TIMEOUT')), 5500)
-        ),
-      ]);
+      sub = await subscribeWithFreshRetry(activeReg, cleanPublicKey);
     } catch (err) {
-      if (err?.message === 'PUSH_TIMEOUT') {
-        return {
-          ok: false,
-          error:
-            'Your browser push service did not respond (in Brave, turn on "Use Google services for push messaging" in Settings). You can skip for now!',
-        };
-      }
-      return {
-        ok: false,
-        error: err?.message || 'Push service is blocked in this browser. Tap Maybe later to continue.',
-      };
+      return { ok: false, error: formatPushErrorMessage(err) };
     }
   }
 

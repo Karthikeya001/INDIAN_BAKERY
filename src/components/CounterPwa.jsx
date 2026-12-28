@@ -33,10 +33,11 @@ import {
   requestCounterWakeLock,
   subscribeDevicePush,
 } from '../utils/pwaInstall';
-import { playOrderChime } from '../utils/sound';
+import { playOrderChime, unlockOrderChime } from '../utils/sound';
 import { printThermalOrderSlip } from '../utils/thermalPrint';
 import AdminMenuTab from './AdminMenuTab';
 import GoogleOneTap from './GoogleOneTap';
+import LiveTableFloorBoard from './LiveTableFloorBoard';
 import PwaInstallGuideModal from './PwaInstallGuideModal';
 import TableQrGalleryModal from './TableQrGalleryModal';
 
@@ -673,17 +674,24 @@ export default function CounterPwa({
     };
     const pollId = setInterval(() => {
       if (document.visibilityState === 'visible') fetchSnapshot({ silent: true });
-    }, 15000);
+    }, 5000);
     sendHeartbeat();
     const stopHbTimer = startBackgroundHeartbeatTimer(sendHeartbeat, 25000);
     const onVisHb = () => {
       if (document.visibilityState === 'visible') sendHeartbeat();
     };
+    const onGestureUnlock = () => {
+      unlockOrderChime().then((ok) => {
+        if (ok) setSoundBlockedHint(false);
+      });
+    };
     document.addEventListener('visibilitychange', onVisHb);
+    window.addEventListener('pointerdown', onGestureUnlock, { passive: true });
     return () => {
       clearInterval(pollId);
       stopHbTimer();
       document.removeEventListener('visibilitychange', onVisHb);
+      window.removeEventListener('pointerdown', onGestureUnlock);
     };
   }, [hasAccess]);
 
@@ -817,10 +825,14 @@ export default function CounterPwa({
   return (
     <div
       onClick={() => {
-        if (soundEnabled && soundBlockedHint) {
-          playOrderChime();
-          setSoundBlockedHint(false);
-        }
+        unlockOrderChime().then((unlocked) => {
+          if (unlocked) {
+            if (soundEnabled && soundBlockedHint) {
+              playOrderChime();
+            }
+            setSoundBlockedHint(false);
+          }
+        });
       }}
       className="min-h-screen bg-[#F3F5F2] pb-20 text-[#17120F]"
     >
@@ -1053,6 +1065,76 @@ export default function CounterPwa({
           </div>
         )}
 
+        {soundBlockedHint && soundEnabled && (
+          <button
+            type="button"
+            onClick={async () => {
+              const ok = await unlockOrderChime();
+              if (ok) {
+                playOrderChime();
+                setSoundBlockedHint(false);
+              }
+            }}
+            className="mb-4 flex w-full items-center justify-between gap-3 rounded-[20px] border-2 border-[#F2B400] bg-[#17120F] px-4 py-3 text-left text-xs font-extrabold text-[#F2B400] shadow-lg"
+          >
+            <span className="inline-flex items-center gap-2">
+              <Volume2 className="h-4 w-4 shrink-0 animate-bounce" />
+              <span>Browser paused ringtone autoplay — Tap here once to turn ON loud New-Order Alarm!</span>
+            </span>
+            <span className="shrink-0 rounded-full bg-[#F2B400] px-3 py-1 text-[11px] text-[#17120F]">
+              Enable Bell
+            </span>
+          </button>
+        )}
+
+        {/* Prominent New Customer Order Alert Banner */}
+        {confirmableNewOrders.length > 0 && (
+          <div
+            role="status"
+            className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-[24px] border-2 border-[#F2B400] bg-[#2D1F08] px-5 py-4 text-white shadow-xl"
+          >
+            <div className="flex min-w-0 items-center gap-3">
+              <span className="flex h-12 w-12 shrink-0 animate-pulse items-center justify-center rounded-full bg-[#F2B400] text-[#17120F]">
+                <BellRing className="h-6 w-6" />
+              </span>
+              <div className="min-w-0">
+                <p className="text-[11px] font-extrabold tracking-widest text-[#F2B400] uppercase">
+                  New Customer Order Arrived ({confirmableNewOrders.length})
+                </p>
+                <p className="truncate text-sm font-extrabold">
+                  Token #{String(confirmableNewOrders[0].id || '').slice(-4)} ·{' '}
+                  {confirmableNewOrders[0].table_number || confirmableNewOrders[0].order_mode} ·{' '}
+                  {confirmableNewOrders[0].customer_name} · ₹{confirmableNewOrders[0].subtotal}
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={savingId === confirmableNewOrders[0].id}
+                onClick={async () => {
+                  await unlockOrderChime();
+                  runAction({
+                    action: 'update_order',
+                    orderId: confirmableNewOrders[0].id,
+                    status: 'accepted',
+                  });
+                }}
+                className="min-h-[42px] rounded-full bg-emerald-500 px-4 text-xs font-extrabold text-white shadow"
+              >
+                Confirm Order Now ✓
+              </button>
+              <button
+                type="button"
+                onClick={() => setSilencedSignature(newSignature)}
+                className="min-h-[42px] rounded-full bg-white/15 px-4 text-xs font-bold text-white"
+              >
+                Mute Bell
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Today's Birthdays 1-Tap Counter Strip (Free Daily Birthday Alerts) */}
         {Array.isArray(data?.todaysBirthdays) && data.todaysBirthdays.length > 0 && (
           <div className="mb-4 rounded-[22px] border border-[#F2B400] bg-[#17120F] p-4 text-white shadow-md">
@@ -1123,6 +1205,17 @@ export default function CounterPwa({
 
         {view === 'orders' ? (
           <>
+            <div className="mb-5">
+              <LiveTableFloorBoard
+                orders={data?.orders || []}
+                savedTableQrs={data?.settings?.saved_table_qrs || []}
+                savingKey={savingId}
+                allowQuickActions={true}
+                onRunAction={runAction}
+                onSelectOrder={() => setFilterMode('all')}
+              />
+            </div>
+
             <div className="mb-4 flex flex-wrap gap-2">
               {[
                 { id: 'active', label: 'Active Queue' },
