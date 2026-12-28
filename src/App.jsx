@@ -936,7 +936,7 @@ export default function App() {
             })}
           </nav>
 
-          {/* Right Actions: Google One Tap + Replay Intro + Tray */}
+          {/* Right Actions: Google One Tap + Loyalty Card + My Orders + Tray */}
           <div className="flex shrink-0 items-center gap-2">
             <GoogleOneTap
               user={user}
@@ -948,15 +948,33 @@ export default function App() {
               }}
             />
 
+            <motion.button
+              whileTap={PRESS_TAP}
+              onClick={() => setVipFlow({ order: null, waUrl: '', initialStep: 'loyalty' })}
+              className="hidden min-h-[42px] items-center gap-1.5 rounded-full bg-[#F2B400]/20 px-3.5 text-xs font-extrabold text-[#17120F] ring-1 ring-[#F2B400]/60 transition hover:bg-[#F2B400]/35 sm:inline-flex"
+            >
+              <Award className="h-3.5 w-3.5 text-[#A05D29]" />
+              <span>My Loyalty</span>
+            </motion.button>
+
+            <motion.button
+              whileTap={PRESS_TAP}
+              onClick={() => setOrderModalOpen(true)}
+              className="hidden min-h-[42px] items-center gap-1.5 rounded-full bg-[var(--surface)] px-3.5 text-xs font-bold text-[var(--ink)] transition hover:opacity-85 sm:inline-flex"
+            >
+              <PackageCheck className="h-3.5 w-3.5 text-[var(--accent)]" />
+              <span>My Orders</span>
+            </motion.button>
+
             {!prefersReduced && (
               <motion.button
                 whileTap={PRESS_TAP}
                 onClick={handleOpenEntrance}
                 title="Replay Door Entrance"
-                className="hidden min-h-[42px] items-center gap-1.5 rounded-full bg-[var(--surface)] px-3.5 text-xs font-bold text-[var(--ink)] transition hover:opacity-85 sm:inline-flex"
+                className="hidden min-h-[42px] items-center gap-1.5 rounded-full bg-[var(--surface)] px-3 text-xs font-bold text-[var(--ink)] transition hover:opacity-85 xl:inline-flex"
               >
                 <DoorOpen className="h-3.5 w-3.5 text-[var(--accent)]" />
-                <span>Door Intro</span>
+                <span>Door</span>
               </motion.button>
             )}
 
@@ -1640,8 +1658,17 @@ export default function App() {
             },
           },
           {
+            id: 'loyalty',
+            label: 'Loyalty',
+            icon: Award,
+            onClick: () => {
+              setActiveNav('loyalty');
+              setVipFlow({ order: null, waUrl: '', initialStep: 'loyalty' });
+            },
+          },
+          {
             id: 'order',
-            label: 'Ticket',
+            label: 'My Orders',
             icon: PackageCheck,
             onClick: () => {
               setActiveNav('order');

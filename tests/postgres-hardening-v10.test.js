@@ -1016,8 +1016,9 @@ test('14. Real Postgres: Owner Loyalty settings, paid visit stamp progress, Birt
     await pool.query(
       `insert into public.orders (id, customer_sub, customer_name, customer_email, customer_phone, order_mode, items, subtotal, payment_method, payment_status, order_status)
        values
-         ('IB-LOY-1', 'cust-pg-loyal', 'Loyal Guest', 'loyal@gmail.com', '9876500004', 'Counter Pickup', '[]'::jsonb, 40, 'COD', 'paid', 'completed'),
-         ('IB-LOY-2', 'cust-pg-loyal', 'Loyal Guest', 'loyal@gmail.com', '9876500004', 'Dine-In', '[]'::jsonb, 60, 'COD', 'paid', 'completed')`
+         ('IB-LOY-UNDER', 'cust-pg-loyal', 'Loyal Guest', 'loyal@gmail.com', '9876500004', 'Counter Pickup', '[]'::jsonb, 40, 'COD', 'paid', 'completed'),
+         ('IB-LOY-1', 'cust-pg-loyal', 'Loyal Guest', 'loyal@gmail.com', '9876500004', 'Counter Pickup', '[]'::jsonb, 200, 'COD', 'paid', 'completed'),
+         ('IB-LOY-2', 'cust-pg-loyal', 'Loyal Guest', 'loyal@gmail.com', '9876500004', 'Dine-In', '[]'::jsonb, 350, 'COD', 'paid', 'completed')`
     );
 
     const bdayRes = makeMockRes();
@@ -1035,9 +1036,12 @@ test('14. Real Postgres: Owner Loyalty settings, paid visit stamp progress, Birt
     await ordersMod.default({ method: 'GET', headers: { cookie: custCookie } }, getOrdersRes);
     assert.equal(getOrdersRes.statusCode, 200);
     assert.equal(getOrdersRes.body.loyalty.enabled, true);
+    assert.equal(getOrdersRes.body.loyalty.minOrderSubtotal, 200);
+    // ₹40 order is ignored; only the two ₹200+ completed paid orders count
     assert.equal(getOrdersRes.body.loyalty.completedVisits, 2);
     assert.equal(getOrdersRes.body.loyalty.progressInCycle, 2);
     assert.equal(getOrdersRes.body.loyalty.rewardReady, false);
+    assert.equal(getOrdersRes.body.loyalty.walletEligible, true);
     assert.equal(getOrdersRes.body.customerProfile.birthdayMmdd, '08-14');
     assert.equal(getOrdersRes.body.customerProfile.birthdayOptIn, true);
   } finally {
@@ -1119,6 +1123,34 @@ test('15. Real Postgres: Customer Web Push, Fresh-Batch timer, Sanitized /token 
     assert.equal(item.status, 'ready');
     assert.equal(item.customer_phone, undefined, 'Public token board must never leak phone numbers');
     assert.equal(item.customer_email, undefined, 'Public token board must never leak emails');
+
+    // Targeted Counter Ready Alert push notification to customer who ordered IB-TOKEN-99
+    const riyaSubRes = makeMockRes();
+    await storeMod.default(
+      {
+        method: 'POST',
+        headers: { cookie: makeJwtCookie({ sub: 'cust-pg-1', name: 'Riya Sharma', email: 'riya@gmail.com' }) },
+        body: {
+          eventType: 'subscribe_customer_push',
+          subscription: { endpoint: 'https://push.test/riya-phone', keys: { p256dh: 'rk', auth: 'ra' } },
+        },
+      },
+      riyaSubRes
+    );
+    assert.equal(riyaSubRes.statusCode, 200);
+
+    const notifyGuestRes = makeMockRes();
+    await adminMod.default(
+      {
+        method: 'POST',
+        headers: { cookie: makeJwtCookie({ sub: 's1', name: 'Staff', email: 'staff@indianbakery.in' }) },
+        body: { action: 'notify_customer_order', orderId: 'IB-TOKEN-99' },
+      },
+      notifyGuestRes
+    );
+    assert.equal(notifyGuestRes.statusCode, 200);
+    assert.equal(notifyGuestRes.body.sent, 1);
+    assert.match(notifyGuestRes.body.message, /Table 3/);
 
     // Today's Birthday IST check on GET /api/admin (visible to Counter Staff)
     const todayIst = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());

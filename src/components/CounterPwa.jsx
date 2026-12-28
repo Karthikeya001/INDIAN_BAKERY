@@ -89,6 +89,7 @@ function LargeCounterOrderCard({ ord, storeSettings, savingKey, onRunAction }) {
   const [bankUtr, setBankUtr] = useState(ord.upi_utr || '');
   const [cancelOpen, setCancelOpen] = useState(false);
   const [cancelReason, setCancelReason] = useState('Item is sold out right now');
+  const [guestAlertStatus, setGuestAlertStatus] = useState(null); // { sent, message, fallbackWaUrl }
 
   const canConfirmOrder =
     ord.order_status === 'new' &&
@@ -444,22 +445,79 @@ function LargeCounterOrderCard({ ord, storeSettings, savingKey, onRunAction }) {
       )}
 
       {ord.order_status !== 'completed' && ord.order_status !== 'cancelled' && (
-        <div className="mt-2 flex items-center justify-between text-[11px] font-bold text-[#665B54]">
-          <span>
-            {ord.order_status === 'ready' && !isFullyPaid
-              ? `Collect full ₹${ord.subtotal} ("Payment Received") to unlock Handed Over.`
-              : isUpi && !isPaid && ord.order_status === 'new'
-                ? 'Tap "Payment Received" to check Bank UTR first.'
-                : ''}
-          </span>
-          <button
-            type="button"
-            onClick={() => setCancelOpen((v) => !v)}
-            className="inline-flex items-center gap-1 text-red-700 hover:underline"
-          >
-            <XCircle className="h-3.5 w-3.5" />
-            <span>Cancel</span>
-          </button>
+        <div className="mt-2.5 space-y-2">
+          {['accepted', 'preparing', 'ready'].includes(ord.order_status) && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-[14px] bg-[#FFFBEB] px-3 py-2 text-xs ring-1 ring-[#F2B400]/45">
+              <span className="font-bold text-[#17120F]">
+                {guestAlertStatus
+                  ? guestAlertStatus.sent > 0
+                    ? `Sent phone notification to ${ord.customer_name}!`
+                    : 'Guest did not enable phone alerts — send WhatsApp ready alert:'
+                  : 'Alert customer that their order is ready / being served:'}
+              </span>
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={async () => {
+                    const res = await onRunAction({
+                      action: 'notify_customer_order',
+                      orderId: ord.id,
+                    });
+                    const token = String(ord.id || '').slice(-4);
+                    const digits = String(ord.customer_phone || '').replace(/\D/g, '').slice(-10);
+                    const isTable =
+                      ord.order_mode === 'Dine-In' && ord.dining_preference !== 'Takeaway Parcel';
+                    const msg = isTable
+                      ? `Hi ${ord.customer_name}, your Order #${token} is READY! Bringing it to ${ord.table_number || 'your table'} now!`
+                      : `Hi ${ord.customer_name}, your Order #${token} is READY for pickup at the Indian Bakery Counter!`;
+                    const waReady =
+                      digits.length === 10
+                        ? `https://wa.me/91${digits}?text=${encodeURIComponent(msg)}`
+                        : null;
+                    setGuestAlertStatus({
+                      sent: Number(res?.sent || 0),
+                      message: res?.message || msg,
+                      fallbackWaUrl: waReady,
+                    });
+                  }}
+                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full bg-[#17120F] px-3.5 text-[11px] font-extrabold text-[#F2B400]"
+                >
+                  <BellRing className="h-3.5 w-3.5" />
+                  <span>{busy ? 'Sending...' : 'Alert Guest (Ready)'}</span>
+                </button>
+                {guestAlertStatus?.fallbackWaUrl && (
+                  <a
+                    href={guestAlertStatus.fallbackWaUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex min-h-[36px] items-center gap-1 rounded-full bg-emerald-600 px-3 text-[11px] font-extrabold text-white"
+                  >
+                    <MessageCircle className="h-3.5 w-3.5" />
+                    <span>WhatsApp Ready</span>
+                  </a>
+                )}
+              </div>
+            </div>
+          )}
+
+          <div className="flex items-center justify-between text-[11px] font-bold text-[#665B54]">
+            <span>
+              {ord.order_status === 'ready' && !isFullyPaid
+                ? `Collect full ₹${ord.subtotal} ("Payment Received") to unlock Handed Over.`
+                : isUpi && !isPaid && ord.order_status === 'new'
+                  ? 'Tap "Payment Received" to check Bank UTR first.'
+                  : ''}
+            </span>
+            <button
+              type="button"
+              onClick={() => setCancelOpen((v) => !v)}
+              className="inline-flex items-center gap-1 text-red-700 hover:underline"
+            >
+              <XCircle className="h-3.5 w-3.5" />
+              <span>Cancel</span>
+            </button>
+          </div>
         </div>
       )}
     </article>
@@ -684,7 +742,7 @@ export default function CounterPwa({
         return false;
       }
       await fetchSnapshot({ silent: true });
-      return true;
+      return json || true;
     } catch {
       setErr('Network error running counter action.');
       return false;

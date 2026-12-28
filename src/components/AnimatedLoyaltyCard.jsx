@@ -5,6 +5,7 @@ import { EASE_OUT } from '../utils/motion';
 
 export default function AnimatedLoyaltyCard({
   loyalty,
+  pendingOrderSubtotal = 0,
   pendingStampNotice = false,
   compact = false,
 }) {
@@ -13,11 +14,21 @@ export default function AnimatedLoyaltyCard({
   if (!loyalty?.enabled) return null;
 
   const targetVisits = Math.max(2, Number(loyalty.targetVisits || 5));
+  const minSubtotal = Math.max(1, Number(loyalty.minOrderSubtotal || 200));
   const progress = Math.max(0, Number(loyalty.progressInCycle || 0));
   const completedVisits = Math.max(0, Number(loyalty.completedVisits || 0));
   const rewardReady = Boolean(loyalty.rewardReady);
   const pct = rewardReady ? 100 : Math.min(100, Math.round((progress / targetVisits) * 100));
   const visitsLeft = Math.max(0, targetVisits - progress);
+
+  const hasCurrentOrder = Number(pendingOrderSubtotal || 0) > 0;
+  const orderQualifies = Number(pendingOrderSubtotal || 0) >= minSubtotal;
+  const needsMoreForPass = hasCurrentOrder && !orderQualifies;
+  const canShowWallet =
+    Boolean(loyalty.walletConfigured) &&
+    Boolean(loyalty.walletSaveUrl) &&
+    loyalty.walletEligible !== false &&
+    (!hasCurrentOrder || orderQualifies || completedVisits > 0);
 
   return (
     <motion.div
@@ -46,7 +57,7 @@ export default function AnimatedLoyaltyCard({
       />
 
       <div className="relative z-10 flex flex-wrap items-start justify-between gap-3">
-        <div className="flex items-center gap-3">
+        <div className="flex items-start gap-3">
           <motion.div
             animate={
               prefersReduced
@@ -56,25 +67,25 @@ export default function AnimatedLoyaltyCard({
             transition={{ duration: 2.8, repeat: Infinity, repeatDelay: 1.5 }}
             className={`flex shrink-0 items-center justify-center rounded-2xl shadow-lg ${
               rewardReady ? 'bg-emerald-500 text-white' : 'bg-[#F2B400] text-[#17120F]'
-            } ${compact ? 'h-11 w-11' : 'h-13 w-13'}`}
+            } ${compact ? 'h-11 w-11' : 'h-12 w-12'}`}
           >
             {rewardReady ? <Sparkles className="h-6 w-6" /> : <Award className="h-6 w-6" />}
           </motion.div>
 
           <div>
             <p className="text-[11px] font-extrabold tracking-widest text-[#F2B400] uppercase">
-              Indian Bakery · VIP Stamp Card
+              VIP Stamp Card · ₹{minSubtotal}+ Per Visit
             </p>
             <h3 className={`font-display leading-tight uppercase ${compact ? 'text-xl' : 'text-2xl sm:text-3xl'}`}>
-              {rewardReady ? 'FREE REWARD UNLOCKED!' : loyalty.rewardText}
+              {rewardReady
+                ? `FREE REWARD UNLOCKED: ${loyalty.rewardText}`
+                : `Complete ${targetVisits} Visits to Earn: ${loyalty.rewardText}`}
             </h3>
           </div>
         </div>
 
         <motion.span
-          animate={
-            rewardReady && !prefersReduced ? { scale: [1, 1.07, 1] } : undefined
-          }
+          animate={rewardReady && !prefersReduced ? { scale: [1, 1.07, 1] } : undefined}
           transition={{ duration: 1.4, repeat: Infinity }}
           className={`rounded-full px-3.5 py-1.5 text-xs font-extrabold tracking-wide uppercase shadow ${
             rewardReady
@@ -83,18 +94,18 @@ export default function AnimatedLoyaltyCard({
           }`}
         >
           {rewardReady
-            ? 'Show Counter to Claim'
-            : `${progress} / ${targetVisits} Stamps`}
+            ? 'Ready — Show Counter!'
+            : `${progress} / ${targetVisits} Visits Done`}
         </motion.span>
       </div>
 
       {/* Animated Progress Bar */}
       <div className="relative z-10 mt-4">
         <div className="mb-1.5 flex items-center justify-between text-[11px] font-bold">
-          <span className="text-white/80">
+          <span className="text-white/85">
             {rewardReady
-              ? `You earned: ${loyalty.rewardText}`
-              : `${visitsLeft} more paid visit${visitsLeft === 1 ? '' : 's'} to unlock your free treat`}
+              ? `All ${targetVisits} visits complete — claim "${loyalty.rewardText}" at Counter!`
+              : `Collect all ${targetVisits} stamps (${visitsLeft} more ₹${minSubtotal}+ paid visit${visitsLeft === 1 ? '' : 's'} left)`}
           </span>
           <span className="text-[#F2B400]">{pct}%</span>
         </div>
@@ -156,15 +167,19 @@ export default function AnimatedLoyaltyCard({
         })}
       </div>
 
-      {/* Status + Google Wallet Action */}
+      {/* Status + ₹200+ Qualification Notice + Google Wallet Action */}
       <div className="relative z-10 mt-4 flex flex-wrap items-center justify-between gap-2.5 border-t border-white/10 pt-3">
-        <p className="text-[11px] font-semibold text-white/75">
-          {pendingStampNotice
-            ? '+1 Stamp is reserved for this order once Counter confirms payment!'
-            : `Lifetime verified visits: ${completedVisits} · Auto-stamps on every paid order`}
+        <p className="text-[11px] font-semibold text-white/80">
+          {needsMoreForPass
+            ? `Orders of ₹${minSubtotal}+ earn 1 Stamp & unlock your VIP Pass (this order is ₹${pendingOrderSubtotal}).`
+            : pendingStampNotice
+              ? `+1 VIP Stamp reserved for this ₹${pendingOrderSubtotal} order once Counter marks it Paid!`
+              : completedVisits === 0
+                ? `Place any ₹${minSubtotal}+ order to earn your first stamp & unlock the Google Wallet VIP Pass.`
+                : `Lifetime verified ₹${minSubtotal}+ visits: ${completedVisits}`}
         </p>
 
-        {loyalty.walletConfigured && loyalty.walletSaveUrl && (
+        {canShowWallet && (
           <motion.a
             whileTap={{ scale: 0.96 }}
             href={loyalty.walletSaveUrl}
@@ -173,7 +188,7 @@ export default function AnimatedLoyaltyCard({
             className="inline-flex min-h-[40px] items-center gap-2 rounded-full bg-white px-4 text-xs font-extrabold text-[#17120F] shadow-lg transition hover:bg-[#F2B400]"
           >
             <Wallet className="h-4 w-4 text-[#A05D29]" />
-            <span>Add to Google Wallet (Near-Shop Pass)</span>
+            <span>Add to Google Wallet (VIP Pass)</span>
           </motion.a>
         )}
       </div>

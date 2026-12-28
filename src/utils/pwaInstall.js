@@ -102,34 +102,12 @@ async function waitForActiveServiceWorker(swPath, scope = '/') {
   const reg = await navigator.serviceWorker.register(swPath, { scope });
   if (reg.active) return reg;
 
-  const pendingWorker = reg.installing || reg.waiting;
-  if (pendingWorker) {
-    await new Promise((resolve) => {
-      let done = false;
-      const finish = () => {
-        if (done) return;
-        done = true;
-        resolve();
-      };
-      const timer = setTimeout(finish, 4500);
-      pendingWorker.addEventListener('statechange', () => {
-        if (pendingWorker.state === 'activated' || reg.active) {
-          clearTimeout(timer);
-          finish();
-        }
-      });
-    });
+  const deadline = Date.now() + 2600;
+  while (Date.now() < deadline) {
+    if (reg.active) return reg;
+    await new Promise((r) => setTimeout(r, 140));
   }
-
-  try {
-    const readyReg = await Promise.race([
-      navigator.serviceWorker.ready,
-      new Promise((resolve) => setTimeout(() => resolve(reg), 2500)),
-    ]);
-    return readyReg?.active ? readyReg : reg;
-  } catch {
-    return reg;
-  }
+  return reg;
 }
 
 export async function subscribeCustomerOfferPush({ publicVapidKey }) {
@@ -160,16 +138,35 @@ export async function subscribeCustomerOfferPush({ publicVapidKey }) {
   if (!activeReg || !activeReg.active || !activeReg.pushManager) {
     return {
       ok: false,
-      error: 'Service worker is still activating — wait 2 seconds and tap again.',
+      error: 'Service worker is still finishing setup — tap once more or tap Maybe later.',
     };
   }
 
   let sub = await activeReg.pushManager.getSubscription();
   if (!sub) {
-    sub = await activeReg.pushManager.subscribe({
-      userVisibleOnly: true,
-      applicationServerKey: urlBase64ToUint8Array(publicVapidKey),
-    });
+    try {
+      sub = await Promise.race([
+        activeReg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(publicVapidKey),
+        }),
+        new Promise((_, reject) =>
+          setTimeout(() => reject(new Error('PUSH_TIMEOUT')), 5500)
+        ),
+      ]);
+    } catch (err) {
+      if (err?.message === 'PUSH_TIMEOUT') {
+        return {
+          ok: false,
+          error:
+            'Your browser push service did not respond (in Brave, turn on "Use Google services for push messaging" in Settings). You can skip for now!',
+        };
+      }
+      return {
+        ok: false,
+        error: err?.message || 'Push service is blocked in this browser. Tap Maybe later to continue.',
+      };
+    }
   }
 
   const res = await fetch('/api/store', {

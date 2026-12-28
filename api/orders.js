@@ -133,14 +133,19 @@ export default async function handler(req, res) {
       return res.status(500).json({ error: 'Could not load your orders.' });
     }
 
-    // Load real verified visit count & birthday profile + live loyalty settings
+    // Load real verified visit count (₹200+ qualifying orders) & birthday profile + live loyalty settings
+    const MIN_LOYALTY_ORDER_SUBTOTAL = 200;
     let loyalty = {
       enabled: false,
+      minOrderSubtotal: MIN_LOYALTY_ORDER_SUBTOTAL,
       targetVisits: 5,
       rewardText: 'Free Pastry of your choice at the Counter',
       completedVisits: 0,
       progressInCycle: 0,
       rewardReady: false,
+      walletConfigured: false,
+      walletEligible: false,
+      walletSaveUrl: '',
     };
     let customerProfile = { birthdayMmdd: '', birthdayOptIn: false };
 
@@ -154,21 +159,33 @@ export default async function handler(req, res) {
           .maybeSingle(),
         sb
           .from('orders')
-          .select('id')
+          .select('id, subtotal')
           .eq('customer_sub', user.sub)
           .eq('order_status', 'completed')
           .eq('payment_status', 'paid'),
       ]);
 
-      const completedVisits = Array.isArray(completedRows) ? completedRows.length : 0;
+      const qualifyingRows = Array.isArray(completedRows)
+        ? completedRows.filter((r) => Number(r.subtotal || 0) >= MIN_LOYALTY_ORDER_SUBTOTAL)
+        : [];
+      const completedVisits = qualifyingRows.length;
+      const hasQualifyingOrder =
+        completedVisits >= 1 ||
+        (Array.isArray(data) &&
+          data.some(
+            (o) =>
+              o.order_status !== 'cancelled' &&
+              Number(o.subtotal || 0) >= MIN_LOYALTY_ORDER_SUBTOTAL
+          ));
       const targetVisits = Math.max(2, Number(settings?.loyalty_target_visits || 5));
       const progressInCycle = completedVisits === 0 ? 0 : completedVisits % targetVisits || targetVisits;
       const rewardText = settings?.loyalty_reward_text || 'Free Pastry of your choice at the Counter';
       const reqHost = req.headers?.host || 'indianbakery-eta.vercel.app';
       const reqOrigin = reqHost.includes('localhost') ? `http://${reqHost}` : `https://${reqHost}`;
       const walletConfigured = isGoogleWalletConfigured();
+      const walletEligible = Boolean(settings?.loyalty_enabled) && hasQualifyingOrder;
       const walletSaveUrl =
-        Boolean(settings?.loyalty_enabled) && walletConfigured
+        walletEligible && walletConfigured
           ? buildGoogleWalletSaveUrl({
               customerSub: user.sub,
               customerName: user.name,
@@ -183,12 +200,14 @@ export default async function handler(req, res) {
           : '';
       loyalty = {
         enabled: Boolean(settings?.loyalty_enabled),
+        minOrderSubtotal: MIN_LOYALTY_ORDER_SUBTOTAL,
         targetVisits,
         rewardText,
         completedVisits,
         progressInCycle,
         rewardReady: Boolean(settings?.loyalty_enabled) && completedVisits > 0 && completedVisits % targetVisits === 0,
         walletConfigured,
+        walletEligible,
         walletSaveUrl,
       };
       if (custRow) {

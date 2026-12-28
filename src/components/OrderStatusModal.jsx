@@ -342,20 +342,28 @@ export default function OrderStatusModal({
             {orders.map((ord) => {
               const st = STATUS_BADGES[ord.order_status] || STATUS_BADGES.new;
               const py = PAY_BADGES[ord.payment_status] || PAY_BADGES.unpaid_cod;
+              const shortToken = String(ord.id || '').slice(-4);
               return (
                 <div
                   key={ord.id}
                   className="rounded-[22px] bg-[var(--card)] p-4 soft-card-shadow"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <span className="font-display text-lg uppercase">{ord.id}</span>
-                      <span className="ml-2 text-xs font-semibold text-[var(--ink-muted)]">
-                        {ord.order_mode}
-                        {ord.table_number ? ` · ${ord.table_number}` : ''}
-                        {ord.guest_count > 1 ? ` · ${ord.guest_count} People` : ''}
-                        {ord.dining_preference ? ` · ${ord.dining_preference}` : ''}
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <span className="rounded-xl bg-[#17120F] px-3 py-1 font-display text-xl tracking-wider text-[#F2B400] uppercase shadow">
+                        #{shortToken}
                       </span>
+                      <div>
+                        <p className="text-[11px] font-extrabold text-[var(--ink-muted)] uppercase">
+                          Token #{shortToken} · {ord.id}
+                        </p>
+                        <p className="text-xs font-bold text-[var(--ink)]">
+                          {ord.order_mode}
+                          {ord.table_number ? ` · ${ord.table_number}` : ''}
+                          {ord.guest_count > 1 ? ` · ${ord.guest_count} People` : ''}
+                          {ord.dining_preference ? ` · ${ord.dining_preference}` : ''}
+                        </p>
+                      </div>
                     </div>
                     <span className={`rounded-full px-3 py-1 text-[11px] font-bold ${st.cls}`}>
                       {st.label}

@@ -25,10 +25,26 @@ const MONTHS = [
   ['09', 'Sep'], ['10', 'Oct'], ['11', 'Nov'], ['12', 'Dec'],
 ];
 
+function getLocalFlag(key) {
+  try {
+    return typeof localStorage !== 'undefined' && localStorage.getItem(key) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function setLocalFlag(key) {
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.setItem(key, '1');
+  } catch {
+    // ignore storage limits
+  }
+}
+
 export default function PostOrderExperienceModal({
   order = null,
   waUrl = '',
-  initialStep = null, // null -> auto flow starting at 'reward', or 'birthday' / 'alerts'
+  initialStep = null, // 'reward' | 'loyalty' | 'birthday' | 'alerts'
   user,
   storeSettings,
   pushMeta = { configured: false, publicKey: '' },
@@ -41,14 +57,18 @@ export default function PostOrderExperienceModal({
   const prefersReduced = useReducedMotion();
   const meta = resolveStoreMeta(storeSettings);
 
+  const bdayFlagKey = `ib_bday_done_${user?.sub || 'guest'}`;
+  const alertFlagKey = `ib_alerts_done_${user?.sub || 'guest'}`;
+
+  const [profileLoaded, setProfileLoaded] = useState(!user);
   const [loyalty, setLoyalty] = useState(null);
-  const [birthdayOptIn, setBirthdayOptIn] = useState(false);
+  const [birthdayOptIn, setBirthdayOptIn] = useState(() => getLocalFlag(bdayFlagKey));
   const [birthdayMonth, setBirthdayMonth] = useState('01');
   const [birthdayDay, setBirthdayDay] = useState('01');
   const [birthdaySaving, setBirthdaySaving] = useState(false);
   const [birthdayDone, setBirthdayDone] = useState(false);
 
-  const [custPushOn, setCustPushOn] = useState(false);
+  const [custPushOn, setCustPushOn] = useState(() => getLocalFlag(alertFlagKey));
   const [pushBusy, setPushBusy] = useState(false);
   const [pushError, setPushError] = useState('');
   const [pushDone, setPushDone] = useState(false);
@@ -57,47 +77,59 @@ export default function PostOrderExperienceModal({
 
   useEffect(() => {
     let active = true;
-    if (!user) return undefined;
-    fetch('/api/orders', { credentials: 'include' })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        if (!active || !data) return;
-        if (data.loyalty) setLoyalty(data.loyalty);
-        if (data.customerProfile) {
-          setBirthdayOptIn(Boolean(data.customerProfile.birthdayOptIn));
-          const parts = String(data.customerProfile.birthdayMmdd || '').split('-');
-          if (parts.length === 2) {
-            setBirthdayMonth(parts[0]);
-            setBirthdayDay(parts[1]);
-          }
-        }
-      })
-      .catch(() => {});
-
-    if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
-      navigator.serviceWorker
-        .getRegistration('/')
-        .then((reg) => reg?.pushManager?.getSubscription())
-        .then((sub) => {
-          if (active && sub) setCustPushOn(true);
-        })
-        .catch(() => {});
+    if (!user) {
+      setProfileLoaded(true);
+      return undefined;
     }
+
+    Promise.all([
+      fetch('/api/orders', { credentials: 'include' })
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
+      typeof navigator !== 'undefined' && 'serviceWorker' in navigator
+        ? navigator.serviceWorker
+            .getRegistration('/')
+            .then((reg) => reg?.pushManager?.getSubscription())
+            .catch(() => null)
+        : Promise.resolve(null),
+    ]).then(([data, existingSub]) => {
+      if (!active) return;
+      if (data?.loyalty) setLoyalty(data.loyalty);
+      if (data?.customerProfile) {
+        const opted = Boolean(data.customerProfile.birthdayOptIn);
+        setBirthdayOptIn(opted);
+        if (opted) setLocalFlag(bdayFlagKey);
+        const parts = String(data.customerProfile.birthdayMmdd || '').split('-');
+        if (parts.length === 2) {
+          setBirthdayMonth(parts[0]);
+          setBirthdayDay(parts[1]);
+        }
+      }
+      if (existingSub) {
+        setCustPushOn(true);
+        setLocalFlag(alertFlagKey);
+      }
+      setProfileLoaded(true);
+    });
 
     return () => {
       active = false;
     };
-  }, [user]);
+  }, [user, bdayFlagKey, alertFlagKey]);
 
   const orderedSteps = useMemo(() => {
+    if (initialStep === 'loyalty') return ['loyalty'];
     if (initialStep === 'birthday') return ['birthday'];
     if (initialStep === 'alerts') return ['alerts'];
+
     const list = ['reward'];
-    if (user && !birthdayOptIn) list.push('birthday');
-    if (pushMeta?.configured && !custPushOn) list.push('alerts');
+    if (profileLoaded) {
+      if (user && !birthdayOptIn) list.push('birthday');
+      if (pushMeta?.configured && !custPushOn) list.push('alerts');
+    }
     list.push('encore');
     return list;
-  }, [initialStep, user, birthdayOptIn, pushMeta?.configured, custPushOn]);
+  }, [initialStep, profileLoaded, user, birthdayOptIn, pushMeta?.configured, custPushOn]);
 
   const currentIdx = Math.max(0, orderedSteps.indexOf(step));
   const totalSteps = orderedSteps.length;
@@ -128,10 +160,11 @@ export default function PostOrderExperienceModal({
       if (res.ok) {
         setBirthdayDone(true);
         setBirthdayOptIn(true);
+        setLocalFlag(bdayFlagKey);
         setTimeout(() => {
           if (initialStep === 'birthday') onClose();
           else setStep(pushMeta?.configured && !custPushOn ? 'alerts' : 'encore');
-        }, 900);
+        }, 800);
       }
     } finally {
       setBirthdaySaving(false);
@@ -148,17 +181,31 @@ export default function PostOrderExperienceModal({
     setPushBusy(false);
     if (result.ok) {
       setCustPushOn(true);
+      setLocalFlag(alertFlagKey);
       setPushDone(true);
       setTimeout(() => {
         if (initialStep === 'alerts') onClose();
         else setStep('encore');
-      }, 900);
+      }, 800);
     } else {
       setPushError(result.error || 'Could not turn on notifications.');
     }
   };
 
   const shortToken = order?.id ? String(order.id).slice(-4) : '';
+  const loyaltyObj = loyalty?.enabled
+    ? loyalty
+    : {
+        enabled: true,
+        minOrderSubtotal: 200,
+        targetVisits: 5,
+        progressInCycle: 0,
+        completedVisits: 0,
+        rewardText: storeSettings?.loyalty_reward_text || 'Free Pastry of your choice at the Counter',
+        rewardReady: false,
+        walletConfigured: false,
+        walletEligible: false,
+      };
 
   return (
     <motion.div
@@ -180,19 +227,21 @@ export default function PostOrderExperienceModal({
             <p className="text-[10px] font-extrabold tracking-widest text-[#F2B400] uppercase">
               {meta.shopName} · VIP Experience
             </p>
-            <div className="mt-1 flex items-center gap-1.5">
-              {orderedSteps.map((s, i) => (
-                <span
-                  key={s}
-                  className={`h-1.5 rounded-full transition-all ${
-                    i <= currentIdx ? 'w-7 bg-[#F2B400]' : 'w-3 bg-white/20'
-                  }`}
-                />
-              ))}
-              <span className="ml-1 text-[10px] font-bold text-white/60">
-                {currentIdx + 1} / {totalSteps}
-              </span>
-            </div>
+            {totalSteps > 1 && (
+              <div className="mt-1 flex items-center gap-1.5">
+                {orderedSteps.map((s, i) => (
+                  <span
+                    key={s}
+                    className={`h-1.5 rounded-full transition-all ${
+                      i <= currentIdx ? 'w-7 bg-[#F2B400]' : 'w-3 bg-white/20'
+                    }`}
+                  />
+                ))}
+                <span className="ml-1 text-[10px] font-bold text-white/60">
+                  {currentIdx + 1} / {totalSteps}
+                </span>
+              </div>
+            )}
           </div>
         </div>
 
@@ -206,10 +255,10 @@ export default function PostOrderExperienceModal({
         </button>
       </header>
 
-      {/* Main Centered Stage (One Clear Thing Per Screen) */}
+      {/* Main Centered Stage */}
       <main className="mx-auto flex w-full max-w-2xl flex-1 flex-col justify-center px-4 py-6 sm:px-6 sm:py-10">
         <AnimatePresence mode="wait">
-          {step === 'reward' && (
+          {(step === 'reward' || step === 'loyalty') && (
             <motion.section
               key="step-reward"
               initial={prefersReduced ? { opacity: 1 } : { opacity: 0, y: 20 }}
@@ -218,55 +267,62 @@ export default function PostOrderExperienceModal({
               transition={{ duration: 0.35, ease: EASE_OUT }}
               className="space-y-5"
             >
-              {/* Celebration Badge + Order Token */}
-              <div className="text-center">
-                <motion.div
-                  initial={prefersReduced ? {} : { scale: 0.6 }}
-                  animate={{ scale: 1 }}
-                  transition={{ type: 'spring', stiffness: 320, damping: 18 }}
-                  className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-emerald-500 text-white shadow-[0_0_32px_rgba(16,185,129,0.5)]"
-                >
-                  <CheckCircle2 className="h-9 w-9" />
-                </motion.div>
+              {step === 'reward' && order ? (
+                <div className="text-center">
+                  <motion.div
+                    initial={prefersReduced ? {} : { scale: 0.6 }}
+                    animate={{ scale: 1 }}
+                    transition={{ type: 'spring', stiffness: 320, damping: 18 }}
+                    className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-emerald-500 text-white shadow-[0_0_32px_rgba(16,185,129,0.5)]"
+                  >
+                    <CheckCircle2 className="h-8 w-8" />
+                  </motion.div>
 
-                <p className="mt-3 text-xs font-extrabold tracking-widest text-emerald-400 uppercase">
-                  {order ? `Order Confirmed · Token #${shortToken}` : 'Your VIP Rewards'}
-                </p>
-                <h2 className="font-display mt-1 text-3xl uppercase sm:text-5xl">
-                  {order
-                    ? `₹${order.subtotal} Sent to Counter!`
-                    : 'Your Bakery Reward Card'}
-                </h2>
-                {order && (
-                  <p className="mt-1.5 text-xs text-white/75 sm:text-sm">
+                  {/* BIG UNMISTAKABLE ORDER TOKEN */}
+                  <div className="mt-4 inline-flex flex-col items-center rounded-[24px] border-2 border-[#F2B400] bg-[#1E1610] px-7 py-3 shadow-xl">
+                    <span className="text-[11px] font-extrabold tracking-widest text-[#F2B400] uppercase">
+                      Your Order Token Number
+                    </span>
+                    <span className="font-display text-4xl tracking-wider text-white sm:text-5xl">
+                      #{shortToken}
+                    </span>
+                    <span className="mt-0.5 text-[11px] font-bold text-white/60">
+                      Order ID: {order.id} · ₹{order.subtotal}
+                    </span>
+                  </div>
+
+                  <p className="mt-3 text-xs font-bold text-white/80 sm:text-sm">
                     {order.order_mode}
                     {order.table_number ? ` · ${order.table_number}` : ''} ·{' '}
+                    {order.dining_preference || 'Counter'} ·{' '}
                     {order.payment_method === 'UPI_UTR'
                       ? 'Bank UTR submitted for quick check'
-                      : 'Pay easily at the counter'}
+                      : 'Pay at the counter'}
                   </p>
-                )}
-              </div>
+                </div>
+              ) : (
+                <div className="text-center">
+                  <span className="inline-block rounded-full bg-[#F2B400]/15 px-3.5 py-1 text-[11px] font-extrabold tracking-widest text-[#F2B400] uppercase">
+                    Your Digital Bakery Pass
+                  </span>
+                  <h2 className="font-display mt-2 text-3xl uppercase sm:text-4xl">
+                    My Loyalty Card &amp; Stamps
+                  </h2>
+                </div>
+              )}
 
               {/* HERO ANIMATED LOYALTY CARD */}
               <AnimatedLoyaltyCard
-                loyalty={
-                  loyalty?.enabled
-                    ? loyalty
-                    : {
-                        enabled: true,
-                        targetVisits: 5,
-                        progressInCycle: 0,
-                        completedVisits: 0,
-                        rewardText: 'Free Pastry of your choice at the Counter',
-                        rewardReady: false,
-                        walletConfigured: false,
-                      }
-                }
-                pendingStampNotice={Boolean(order && order.payment_status !== 'paid')}
+                loyalty={loyaltyObj}
+                pendingOrderSubtotal={Number(order?.subtotal || 0)}
+                pendingStampNotice={Boolean(
+                  order &&
+                    order.payment_status !== 'paid' &&
+                    Number(order.subtotal || 0) >= Number(loyaltyObj.minOrderSubtotal || 200)
+                )}
               />
 
-              {/* WhatsApp Counter Button (if order just created) */}
+              {/* WhatsApp Counter Button */}
               {waUrl && (
                 <a
                   href={waUrl}
@@ -295,9 +351,7 @@ export default function PostOrderExperienceModal({
                       <button
                         key={p.id}
                         type="button"
-                        onClick={() => {
-                          onQuickAddUpsell(p);
-                        }}
+                        onClick={() => onQuickAddUpsell(p)}
                         className="flex items-center gap-2.5 rounded-[18px] bg-white p-2.5 text-left text-[#17120F] shadow transition hover:scale-[1.02]"
                       >
                         <img
@@ -316,30 +370,52 @@ export default function PostOrderExperienceModal({
                 </div>
               )}
 
-              {/* Single Primary Continue Action */}
               <div className="flex flex-col gap-2 pt-1">
-                <motion.button
-                  whileTap={PRESS_TAP}
-                  type="button"
-                  onClick={goNext}
-                  className="flex min-h-[54px] w-full items-center justify-center gap-2 rounded-full bg-[#F2B400] px-6 text-sm font-extrabold text-[#17120F] shadow-xl transition hover:brightness-105"
-                >
-                  <span>
-                    {orderedSteps.includes('birthday')
-                      ? 'Unlock Your Free Birthday Gift'
-                      : orderedSteps.includes('alerts')
-                        ? 'Get Fresh-Batch Hot Alerts'
-                        : 'Continue'}
-                  </span>
-                  <ArrowRight className="h-4 w-4" />
-                </motion.button>
-                <button
-                  type="button"
-                  onClick={onOpenMyOrders || onClose}
-                  className="min-h-[40px] text-xs font-bold text-white/65 hover:text-white"
-                >
-                  Track Live Order Status Instead
-                </button>
+                {step === 'loyalty' ? (
+                  <div className="grid gap-2.5 sm:grid-cols-2">
+                    {onOrderMore && (
+                      <button
+                        type="button"
+                        onClick={onOrderMore}
+                        className="flex min-h-[50px] items-center justify-center gap-2 rounded-full bg-[#F2B400] px-5 text-xs font-extrabold text-[#17120F]"
+                      >
+                        <ShoppingBag className="h-4 w-4" />
+                        <span>Order ₹200+ to Earn Stamp</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={onOpenMyOrders || onClose}
+                      className="min-h-[50px] rounded-full bg-white/15 px-5 text-xs font-extrabold text-white hover:bg-white/25"
+                    >
+                      Open My Orders
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <motion.button
+                      whileTap={PRESS_TAP}
+                      type="button"
+                      onClick={goNext}
+                      className="flex min-h-[54px] w-full items-center justify-center gap-2 rounded-full bg-[#F2B400] px-6 text-sm font-extrabold text-[#17120F] shadow-xl transition hover:brightness-105"
+                    >
+                      <span>
+                        {orderedSteps.includes('birthday')
+                          ? 'Unlock Your Free Birthday Gift →'
+                          : orderedSteps.includes('alerts')
+                            ? 'Get Fresh-Batch Hot Alerts →'
+                            : 'Continue →'}
+                      </span>
+                    </motion.button>
+                    <button
+                      type="button"
+                      onClick={onOpenMyOrders || onClose}
+                      className="min-h-[40px] text-xs font-bold text-white/65 hover:text-white"
+                    >
+                      Track Live Order Status Instead
+                    </button>
+                  </>
+                )}
               </div>
             </motion.section>
           )}
@@ -435,7 +511,10 @@ export default function PostOrderExperienceModal({
 
               <button
                 type="button"
-                onClick={goNext}
+                onClick={() => {
+                  setLocalFlag(bdayFlagKey);
+                  goNext();
+                }}
                 className="mt-3 min-h-[40px] text-xs font-bold text-white/55 hover:text-white"
               >
                 Skip for now →
@@ -465,11 +544,11 @@ export default function PostOrderExperienceModal({
               </span>
 
               <h2 className="font-display mt-3 text-3xl leading-tight uppercase sm:text-4xl">
-                Want First Dibs on Hot Puffs &amp; Evening Drops?
+                Want First Dibs on Hot Puffs &amp; Order Ready Alerts?
               </h2>
               <p className="mt-2.5 text-xs leading-relaxed text-white/75 sm:text-sm">
-                Tap Allow once — we&apos;ll ping your phone the moment hot batches and fresh
-                brownie trays come out, plus remind you when your free pastry reward is ready.
+                Tap Allow once — get pinged the instant your order is ready at the counter or when
+                hot evening puffs &amp; brownies come out of the oven.
               </p>
 
               {pushError && (
@@ -481,7 +560,7 @@ export default function PostOrderExperienceModal({
               {pushDone ? (
                 <div className="mt-6 flex min-h-[54px] items-center justify-center gap-2 rounded-full bg-emerald-600 text-sm font-extrabold text-white">
                   <CheckCircle2 className="h-5 w-5" />
-                  <span>Hot-Batch VIP Alerts Enabled!</span>
+                  <span>Phone Alerts Enabled!</span>
                 </div>
               ) : (
                 <motion.button
@@ -492,13 +571,16 @@ export default function PostOrderExperienceModal({
                   className="mt-6 flex min-h-[56px] w-full items-center justify-center gap-2 rounded-full bg-[#F2B400] px-6 text-sm font-extrabold text-[#17120F] shadow-xl disabled:opacity-50"
                 >
                   <BellRing className="h-5 w-5" />
-                  <span>{pushBusy ? 'Activating Alerts...' : 'Yes, Notify Me on Hot Batches →'}</span>
+                  <span>{pushBusy ? 'Checking Browser (max 5s)...' : 'Yes, Turn On Phone Alerts →'}</span>
                 </motion.button>
               )}
 
               <button
                 type="button"
-                onClick={goNext}
+                onClick={() => {
+                  setLocalFlag(alertFlagKey);
+                  goNext();
+                }}
                 className="mt-3 min-h-[40px] text-xs font-bold text-white/55 hover:text-white"
               >
                 Maybe later →

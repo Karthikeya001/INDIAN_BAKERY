@@ -439,6 +439,7 @@ export default async function handler(req, res) {
       'subscribe_push',
       'unsubscribe_push',
       'set_fresh_batch',
+      'notify_customer_order',
       'update_order',
       'verify_upi_payment',
       'reject_upi_payment',
@@ -1153,6 +1154,54 @@ export default async function handler(req, res) {
         summary: untilIso ? `Batch alert: ${label} (${mins}m)` : 'Cleared fresh-batch alert',
       });
       return res.status(200).json({ settings: updatedSettings });
+    }
+
+    if (action === 'notify_customer_order') {
+      const orderId = String(body.orderId || '').trim().slice(0, 40);
+      if (!orderId) return res.status(400).json({ error: 'Missing order ID.' });
+
+      const { data: ord, error: ordErr } = await sb
+        .from('orders')
+        .select('*')
+        .eq('id', orderId)
+        .maybeSingle();
+      if (ordErr || !ord) {
+        return res.status(404).json({ error: 'Order not found.' });
+      }
+
+      const token = String(ord.id || '').slice(-4);
+      const isTableServe = ord.order_mode === 'Dine-In' && ord.dining_preference !== 'Takeaway Parcel';
+      const customNote = String(body.message || '').trim().slice(0, 140);
+      const msgBody =
+        customNote ||
+        (isTableServe
+          ? `Order #${token} is READY! Bringing it to ${ord.table_number || 'your table'} now.`
+          : `Order #${token} is READY for pickup at the Indian Bakery Counter!`);
+
+      const delivery = await sendPushNotificationToApps(sb, {
+        appKinds: ['customer'],
+        actorEmails: ord.customer_email ? [ord.customer_email] : [],
+        title: `Order #${token} Ready · INDIAN BAKERY`,
+        body: msgBody,
+        url: '/',
+        tag: `ib-ready-${ord.id}`,
+        data: { orderId: ord.id, token },
+      });
+
+      await logAdminActivity(sb, {
+        actor,
+        actionType: 'notify_customer_order',
+        targetId: ord.id,
+        oldValues: null,
+        newValues: { sent: delivery?.sent || 0, message: msgBody },
+        summary: `Sent ready alert for #${token} (${delivery?.sent || 0} device(s))`,
+      });
+      return res.status(200).json({
+        ok: true,
+        sent: delivery?.sent || 0,
+        skipped: delivery?.skipped || '',
+        message: msgBody,
+      });
     }
 
     // All remaining actions require Owner role strictly

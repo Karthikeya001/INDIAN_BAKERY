@@ -37,7 +37,15 @@ function getConfiguredWebPush() {
  */
 export async function sendPushNotificationToApps(
   sb,
-  { appKinds = ['counter', 'owner'], title, body, url = '/counter', tag = 'ib-order', data = {} }
+  {
+    appKinds = ['counter', 'owner'],
+    actorEmails = null,
+    title,
+    body,
+    url = '/counter',
+    tag = 'ib-order',
+    data = {},
+  }
 ) {
   if (!sb) return { sent: 0, skipped: 'no_db' };
   const sender = customTestSender;
@@ -46,14 +54,22 @@ export async function sendPushNotificationToApps(
     return { sent: 0, skipped: 'vapid_not_configured' };
   }
 
+  const emailFilter = Array.isArray(actorEmails)
+    ? new Set(actorEmails.map((e) => String(e || '').trim().toLowerCase()).filter(Boolean))
+    : null;
+
   let rows = [];
   try {
     const { data: subs, error } = await sb
       .from('push_subscriptions')
-      .select('endpoint, p256dh, auth, app_kind, active')
+      .select('endpoint, p256dh, auth, app_kind, actor_email, active')
       .eq('active', true);
     if (error || !Array.isArray(subs)) return { sent: 0, skipped: 'query_failed' };
-    rows = subs.filter((s) => appKinds.includes(s.app_kind));
+    rows = subs.filter(
+      (s) =>
+        appKinds.includes(s.app_kind) &&
+        (!emailFilter || emailFilter.has(String(s.actor_email || '').trim().toLowerCase()))
+    );
   } catch {
     return { sent: 0, skipped: 'query_error' };
   }
