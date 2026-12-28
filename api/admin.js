@@ -19,7 +19,7 @@ import {
 
 const VALID_ORDER_TRANSITIONS = {
   new: new Set(['accepted', 'cancelled']),
-  accepted: new Set(['preparing', 'cancelled']),
+  accepted: new Set(['preparing', 'ready', 'cancelled']),
   preparing: new Set(['ready', 'cancelled']),
   ready: new Set(['completed', 'cancelled']),
   completed: new Set([]),

@@ -358,6 +358,17 @@ test('Order steps & payment gates: valid step transitions only, cash/payment req
         created_at: new Date().toISOString(),
       },
       {
+        id: 'IB-COD-FAST',
+        customer_sub: 'c1',
+        order_mode: 'Counter Pickup',
+        subtotal: 1,
+        advance_due: 0,
+        payment_method: 'COD',
+        payment_status: 'unpaid_cod',
+        order_status: 'accepted',
+        created_at: new Date().toISOString(),
+      },
+      {
         id: 'IB-REJ-1',
         customer_sub: 'c2',
         order_mode: '5km Delivery',
@@ -402,6 +413,18 @@ test('Order steps & payment gates: valid step transitions only, cash/payment req
       rejRes
     );
     assert.equal(rejRes.statusCode, 400);
+
+    // Counter grab-and-go Ready button: accepted -> ready directly
+    const fastReady = makeMockRes();
+    await adminMod.default(
+      {
+        method: 'POST',
+        headers: { cookie: ownerCookie },
+        body: { action: 'update_order', orderId: 'IB-COD-FAST', orderStatus: 'ready' },
+      },
+      fastReady
+    );
+    assert.equal(fastReady.statusCode, 200);
 
     // Advance COD cleanly: new -> accepted -> preparing -> ready
     for (const st of ['accepted', 'preparing', 'ready']) {

@@ -56,6 +56,7 @@ export default function BundleBuilderModal({
   onClearCart,
   onRequireSignIn,
   onOrderCreated,
+  onCelebrateOrder,
   onClose,
   onProceedToOrder,
 }) {
@@ -309,6 +310,10 @@ export default function BundleBuilderModal({
       });
       const waUrl = `https://wa.me/${meta.whatsappNumber}?text=${encodeURIComponent(waText)}`;
       clearCheckoutDraft('tray');
+      if (onCelebrateOrder) {
+        onCelebrateOrder({ order: data.order, waUrl });
+        return;
+      }
       setReadyWhatsAppOrder({
         order: data.order,
         waUrl,
@@ -371,6 +376,10 @@ export default function BundleBuilderModal({
       setPendingUpiOrder(null);
       setServerPaymentQr(null);
       setUpiUtr('');
+      if (onCelebrateOrder) {
+        onCelebrateOrder({ order: data.order, waUrl });
+        return;
+      }
       setReadyWhatsAppOrder({
         order: data.order,
         waUrl,

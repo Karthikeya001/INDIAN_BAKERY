@@ -21,8 +21,9 @@ import {
 } from 'lucide-react';
 import { STORE_INFO } from '../data/bakeryData';
 import { EASE_OUT, PRESS_TAP } from '../utils/motion';
-import { urlBase64ToUint8Array } from '../utils/pwaInstall';
+import { subscribeCustomerOfferPush } from '../utils/pwaInstall';
 import { resolveStoreMeta } from '../utils/storeDisplay';
+import AnimatedLoyaltyCard from './AnimatedLoyaltyCard';
 import UpiQrCard from './UpiQrCard';
 
 const STATUS_BADGES = {
@@ -52,6 +53,7 @@ export default function OrderStatusModal({
   onRequireSignIn,
   onReorder,
   onQuickAddUpsell,
+  onOpenVipStep,
   onClose,
 }) {
   const prefersReduced = useReducedMotion();
@@ -177,48 +179,17 @@ export default function OrderStatusModal({
 
   const handleEnableCustomerPush = async () => {
     if (custPushBusy) return;
-    if (typeof window === 'undefined' || !('Notification' in window) || !('serviceWorker' in navigator) || !('PushManager' in window)) {
-      setCustPushMsg('On iPhone: tap Share → Add to Home Screen first to enable notifications.');
-      return;
-    }
-    const vapidKey = pushMeta?.publicKey || import.meta.env.VITE_VAPID_PUBLIC_KEY || '';
-    if (!vapidKey) {
-      setCustPushMsg('Push notifications need VAPID keys configured on the server.');
-      return;
-    }
     setCustPushBusy(true);
     setCustPushMsg('');
-    try {
-      const perm = await Notification.requestPermission();
-      if (perm !== 'granted') {
-        setCustPushMsg('Notification permission was declined.');
-        return;
-      }
-      const reg = await navigator.serviceWorker.register('/customer-sw.js', { scope: '/' });
-      let sub = await reg.pushManager.getSubscription();
-      if (!sub) {
-        sub = await reg.pushManager.subscribe({
-          userVisibleOnly: true,
-          applicationServerKey: urlBase64ToUint8Array(vapidKey),
-        });
-      }
-      const res = await fetch('/api/store', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({ eventType: 'subscribe_customer_push', subscription: sub.toJSON() }),
-      });
-      if (res.ok) {
-        setCustPushOn(true);
-        setCustPushMsg('Offer & fresh-batch phone alerts enabled!');
-      } else {
-        const j = await res.json().catch(() => ({}));
-        setCustPushMsg(j.error || 'Could not save alert subscription.');
-      }
-    } catch (err) {
-      setCustPushMsg(err.message || 'Could not enable alerts right now.');
-    } finally {
-      setCustPushBusy(false);
+    const result = await subscribeCustomerOfferPush({
+      publicVapidKey: pushMeta?.publicKey || import.meta.env.VITE_VAPID_PUBLIC_KEY || '',
+    });
+    setCustPushBusy(false);
+    if (result.ok) {
+      setCustPushOn(true);
+      setCustPushMsg('Offer & fresh-batch phone alerts enabled!');
+    } else {
+      setCustPushMsg(result.error || 'Could not enable alerts right now.');
     }
   };
 
@@ -306,72 +277,10 @@ export default function OrderStatusModal({
           </div>
         </div>
 
-        {/* Live Owner-Controlled Customer Loyalty Stamp Card */}
+        {/* Live Owner-Controlled Animated Customer Loyalty Stamp Card */}
         {user && loyalty?.enabled && (
-          <div className="mt-4 rounded-[22px] bg-[#17120F] p-4 text-white shadow-lg ring-1 ring-[#F2B400]/40">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Award className="h-5 w-5 text-[#F2B400]" />
-                <div>
-                  <p className="text-[10px] font-extrabold tracking-wider text-[#F2B400] uppercase">
-                    Indian Bakery Loyalty Card
-                  </p>
-                  <p className="text-xs font-bold text-white/85">{loyalty.rewardText}</p>
-                </div>
-              </div>
-              <span
-                className={`rounded-full px-3 py-1 text-[11px] font-extrabold uppercase ${
-                  loyalty.rewardReady
-                    ? 'bg-emerald-500 text-white'
-                    : 'bg-white/15 text-[#F2B400]'
-                }`}
-              >
-                {loyalty.rewardReady
-                  ? 'Reward Ready — Show Counter!'
-                  : `${loyalty.progressInCycle} / ${loyalty.targetVisits} Visits`}
-              </span>
-            </div>
-
-            <div className="mt-3 flex flex-wrap gap-2">
-              {Array.from({ length: Math.min(10, loyalty.targetVisits) }).map((_, idx) => {
-                const stamped = idx < loyalty.progressInCycle;
-                return (
-                  <span
-                    key={idx}
-                    className={`flex h-9 w-9 items-center justify-center rounded-full text-xs font-extrabold transition ${
-                      stamped
-                        ? 'bg-[#F2B400] text-[#17120F] shadow'
-                        : 'border border-dashed border-white/25 bg-white/5 text-white/40'
-                    }`}
-                  >
-                    {stamped ? '✓' : idx + 1}
-                  </span>
-                );
-              })}
-            </div>
-            <p className="mt-2 text-[11px] text-white/70">
-              Total verified paid visits: {loyalty.completedVisits}. Every completed counter order
-              adds 1 stamp automatically.
-            </p>
-
-            <div className="mt-3 flex flex-wrap items-center gap-2">
-              {loyalty.walletConfigured && loyalty.walletSaveUrl ? (
-                <a
-                  href={loyalty.walletSaveUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-white px-4 text-xs font-extrabold text-[#17120F] shadow"
-                >
-                  <Wallet className="h-3.5 w-3.5 text-[#A05D29]" />
-                  <span>Add to Google Wallet (Near-Shop Pass)</span>
-                </a>
-              ) : (
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1.5 text-[10px] font-semibold text-white/75">
-                  <Wallet className="h-3 w-3 text-[#F2B400]" />
-                  <span>Google Wallet Pass: Owner Issuer keys not connected yet</span>
-                </span>
-              )}
-            </div>
+          <div className="mt-4">
+            <AnimatedLoyaltyCard loyalty={loyalty} compact />
           </div>
         )}
 
@@ -528,97 +437,60 @@ export default function OrderStatusModal({
           </div>
         )}
 
-        {/* Free Phone Push Offers Opt-In (Customer Allow Button + iPhone PWA Tip) */}
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-[22px] bg-[var(--card)] p-4 soft-card-shadow">
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-1.5 text-xs font-extrabold text-[#17120F]">
-              {custPushOn ? (
-                <BellRing className="h-4 w-4 text-emerald-600" />
-              ) : (
-                <Bell className="h-4 w-4 text-[var(--accent)]" />
-              )}
-              <span>Get Fresh Batch &amp; Birthday Offer Alerts</span>
-            </div>
-            <p className="mt-0.5 text-[11px] text-[var(--ink-muted)]">
-              Free phone notification — no spam. iPhone Safari users: Add to Home Screen first.
-            </p>
-            {custPushMsg && (
-              <p className="mt-1 text-[11px] font-bold text-emerald-700">{custPushMsg}</p>
-            )}
-          </div>
-          <button
-            type="button"
-            disabled={custPushBusy}
-            onClick={handleEnableCustomerPush}
-            className={`min-h-[38px] shrink-0 rounded-full px-4 text-xs font-extrabold ${
-              custPushOn ? 'bg-emerald-600 text-white' : 'bg-[#0E0C0E] text-[#F2B400]'
-            }`}
-          >
-            {custPushBusy ? 'Enabling...' : custPushOn ? 'Alerts ON ✓' : 'Allow Offers'}
-          </button>
-        </div>
-
-        {/* Optional Birthday Cake Reminder Opt-In + Google Review Link */}
+        {/* Clean Single VIP Perks Launcher (opens focused full-screen popups one by one) */}
         {user && (
-          <div className="mt-4 rounded-[22px] bg-[var(--card)] p-4 soft-card-shadow">
-            <div className="flex items-start justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Cake className="h-4 w-4 shrink-0 text-[var(--accent)]" />
-                <div>
-                  <h3 className="text-sm font-extrabold">Save Birthday for Cake Reminders</h3>
-                  <p className="text-[11px] text-[var(--ink-muted)]">
-                    Optional: get a friendly WhatsApp reminder &amp; fresh cake menu before your day.
-                  </p>
-                </div>
+          <div className="mt-4 rounded-[22px] bg-[#17120F] p-4 text-white shadow-lg">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-[11px] font-extrabold tracking-wider text-[#F2B400] uppercase">
+                  VIP Rewards &amp; Birthday Treat
+                </p>
+                <p className="mt-0.5 text-xs text-white/80">
+                  {birthdayOptIn
+                    ? 'Birthday gift active · Get hot-batch alerts & free annual cake surprises.'
+                    : 'Unlock your free annual birthday cake treat & fresh-batch alerts in 1 tap.'}
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {onOpenVipStep ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => onOpenVipStep('birthday')}
+                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-[#F2B400] px-4 text-xs font-extrabold text-[#17120F]"
+                    >
+                      <Cake className="h-3.5 w-3.5" />
+                      <span>{birthdayOptIn ? 'Birthday Treat ✓' : 'Claim Birthday Gift'}</span>
+                    </button>
+                    {pushMeta?.configured && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenVipStep('alerts')}
+                        className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-full px-4 text-xs font-extrabold ${
+                          custPushOn
+                            ? 'bg-emerald-600 text-white'
+                            : 'bg-white/15 text-white hover:bg-white/25'
+                        }`}
+                      >
+                        {custPushOn ? <BellRing className="h-3.5 w-3.5" /> : <Bell className="h-3.5 w-3.5" />}
+                        <span>{custPushOn ? 'Oven Alerts ON ✓' : 'Hot-Batch Alerts'}</span>
+                      </button>
+                    )}
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={custPushBusy}
+                    onClick={handleEnableCustomerPush}
+                    className="min-h-[38px] rounded-full bg-[#F2B400] px-4 text-xs font-extrabold text-[#17120F]"
+                  >
+                    {custPushBusy ? 'Enabling...' : custPushOn ? 'Alerts ON ✓' : 'Allow Offers'}
+                  </button>
+                )}
               </div>
             </div>
-            <div className="mt-3 flex flex-wrap items-center gap-2">
-              <select
-                aria-label="Birth month"
-                value={birthdayMonth}
-                onChange={(e) => setBirthdayMonth(e.target.value)}
-                className="min-h-[38px] rounded-[12px] bg-[var(--surface)] px-3 text-xs font-bold"
-              >
-                {[
-                  ['01', 'Jan'], ['02', 'Feb'], ['03', 'Mar'], ['04', 'Apr'],
-                  ['05', 'May'], ['06', 'Jun'], ['07', 'Jul'], ['08', 'Aug'],
-                  ['09', 'Sep'], ['10', 'Oct'], ['11', 'Nov'], ['12', 'Dec'],
-                ].map(([mVal, mLbl]) => (
-                  <option key={mVal} value={mVal}>{mLbl}</option>
-                ))}
-              </select>
-              <select
-                aria-label="Birth day"
-                value={birthdayDay}
-                onChange={(e) => setBirthdayDay(e.target.value)}
-                className="min-h-[38px] rounded-[12px] bg-[var(--surface)] px-3 text-xs font-bold"
-              >
-                {Array.from({ length: 31 }).map((_, idx) => {
-                  const dStr = String(idx + 1).padStart(2, '0');
-                  return <option key={dStr} value={dStr}>{dStr}</option>;
-                })}
-              </select>
-              <button
-                type="button"
-                disabled={birthdaySaving}
-                onClick={() => handleSaveBirthday(true)}
-                className="min-h-[38px] rounded-full bg-[#0E0C0E] px-4 text-xs font-extrabold text-[#F2B400] disabled:opacity-50"
-              >
-                {birthdaySaving ? 'Saving...' : birthdayOptIn ? 'Update Birthday' : 'Save Birthday'}
-              </button>
-              {birthdayOptIn && (
-                <button
-                  type="button"
-                  disabled={birthdaySaving}
-                  onClick={() => handleSaveBirthday(false)}
-                  className="min-h-[38px] rounded-full bg-[var(--surface)] px-3 text-[11px] font-bold text-[var(--ink-muted)]"
-                >
-                  Turn Off
-                </button>
-              )}
-            </div>
-            {birthdaySavedMsg && (
-              <p className="mt-1.5 text-[11px] font-bold text-emerald-700">{birthdaySavedMsg}</p>
+            {custPushMsg && (
+              <p className="mt-2 text-[11px] font-bold text-[#F2B400]">{custPushMsg}</p>
             )}
           </div>
         )}

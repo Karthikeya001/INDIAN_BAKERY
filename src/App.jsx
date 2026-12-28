@@ -49,6 +49,7 @@ import GoogleOneTap from './components/GoogleOneTap';
 import SignInGateModal from './components/SignInGateModal';
 import AdminDashboard from './components/AdminDashboard';
 import TokenDisplayBoard from './components/TokenDisplayBoard';
+import PostOrderExperienceModal from './components/PostOrderExperienceModal';
 
 const THEMES = [
   { id: 'bakers', label: 'Indian Bakers' },
@@ -147,6 +148,7 @@ export default function App() {
   const [selectedProduct, setSelectedProduct] = useState(null);
   const [bundleOpen, setBundleOpen] = useState(() => Boolean(loadPendingOrderAttempt('tray')));
   const [orderModalOpen, setOrderModalOpen] = useState(false);
+  const [vipFlow, setVipFlow] = useState(null);
   const [fullMenuOpen, setFullMenuOpen] = useState(false);
   const [readyWhatsAppUrl, setReadyWhatsAppUrl] = useState('');
   const [copiedInAppUrl, setCopiedInAppUrl] = useState(false);
@@ -1784,6 +1786,10 @@ export default function App() {
               setCart([]);
               refreshLiveStore();
             }}
+            onCelebrateOrder={({ order, waUrl }) => {
+              setBundleOpen(false);
+              setVipFlow({ order, waUrl, initialStep: 'reward' });
+            }}
             onClose={() => setBundleOpen(false)}
             onProceedToOrder={(summary) => {
               setOrderSummary(summary);
@@ -1808,6 +1814,10 @@ export default function App() {
               .slice(0, 3)}
             onRequireSignIn={() => setSignInGateOpen(true)}
             onReorder={handleReorderItems}
+            onOpenVipStep={(initialStep) => {
+              setOrderModalOpen(false);
+              setVipFlow({ order: null, waUrl: '', initialStep });
+            }}
             onQuickAddUpsell={(p) => {
               handleAddToCart({
                 ...p,
@@ -1837,8 +1847,51 @@ export default function App() {
             onAddToCart={(item) => handleAddToCart(item)}
             onRequireSignIn={() => setSignInGateOpen(true)}
             onOrderCreated={() => refreshLiveStore()}
+            onCelebrateOrder={({ order, waUrl }) => {
+              setFullMenuOpen(false);
+              setVipFlow({ order, waUrl, initialStep: 'reward' });
+            }}
             onOpenTray={() => setBundleOpen(true)}
             onClose={() => setFullMenuOpen(false)}
+          />
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {vipFlow && (
+          <PostOrderExperienceModal
+            order={vipFlow.order}
+            waUrl={vipFlow.waUrl}
+            initialStep={vipFlow.initialStep}
+            user={user}
+            storeSettings={storeSettings}
+            pushMeta={storePushMeta}
+            quickUpsellProducts={menuProducts
+              .filter((p) =>
+                ['pineapple-pastry', 'dark-choco-shake', 'chocolate-melody', 'mint-virgin-mojito'].includes(p.id) &&
+                p.inStock
+              )
+              .slice(0, 3)}
+            onQuickAddUpsell={(p) => {
+              handleAddToCart({
+                ...p,
+                unitPrice: p.price,
+                selectedSize: p.sizes?.[0]?.label || 'Regular',
+                selectedVariant: p.variants?.[0] || 'Classic',
+                personalNote: 'Added while order preparing',
+              });
+              setVipFlow(null);
+              setBundleOpen(true);
+            }}
+            onOpenMyOrders={() => {
+              setVipFlow(null);
+              setOrderModalOpen(true);
+            }}
+            onOrderMore={() => {
+              setVipFlow(null);
+              setFullMenuOpen(true);
+            }}
+            onClose={() => setVipFlow(null)}
           />
         )}
       </AnimatePresence>

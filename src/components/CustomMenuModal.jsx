@@ -63,6 +63,7 @@ export default function CustomMenuModal({
   onAddToCart,
   onRequireSignIn,
   onOrderCreated,
+  onCelebrateOrder,
   onOpenTray,
   onClose,
 }) {
@@ -356,12 +357,16 @@ export default function CustomMenuModal({
       clearCheckoutDraft('custom_cake');
       setPendingCakeOrder(null);
       setServerPaymentQr(null);
-      setReadyCakeWhatsApp({ order: data.order, waUrl });
       setCakeIdempotencyKey(
         typeof crypto !== 'undefined' && crypto.randomUUID
           ? crypto.randomUUID()
           : `cake-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
       );
+      if (onCelebrateOrder) {
+        onCelebrateOrder({ order: data.order, waUrl });
+        return;
+      }
+      setReadyCakeWhatsApp({ order: data.order, waUrl });
     } catch {
       setCakeError('Network error submitting custom cake UTR.');
     } finally {

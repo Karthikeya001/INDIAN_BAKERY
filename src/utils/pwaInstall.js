@@ -93,3 +93,94 @@ export async function subscribeDevicePush({ swPath, scope, appKind, publicVapidK
   }
   return { ok: true, subscription: sub };
 }
+
+/**
+ * Waits cleanly until a freshly registered Service Worker is active so PushManager.subscribe()
+ * never throws "Subscription failed - no active Service Worker".
+ */
+async function waitForActiveServiceWorker(swPath, scope = '/') {
+  const reg = await navigator.serviceWorker.register(swPath, { scope });
+  if (reg.active) return reg;
+
+  const pendingWorker = reg.installing || reg.waiting;
+  if (pendingWorker) {
+    await new Promise((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        resolve();
+      };
+      const timer = setTimeout(finish, 4500);
+      pendingWorker.addEventListener('statechange', () => {
+        if (pendingWorker.state === 'activated' || reg.active) {
+          clearTimeout(timer);
+          finish();
+        }
+      });
+    });
+  }
+
+  try {
+    const readyReg = await Promise.race([
+      navigator.serviceWorker.ready,
+      new Promise((resolve) => setTimeout(() => resolve(reg), 2500)),
+    ]);
+    return readyReg?.active ? readyReg : reg;
+  } catch {
+    return reg;
+  }
+}
+
+export async function subscribeCustomerOfferPush({ publicVapidKey }) {
+  if (
+    typeof window === 'undefined' ||
+    !('Notification' in window) ||
+    !('serviceWorker' in navigator) ||
+    !('PushManager' in window)
+  ) {
+    return {
+      ok: false,
+      error: 'On iPhone: tap Share → Add to Home Screen first to turn on phone notifications.',
+    };
+  }
+  if (!publicVapidKey) {
+    return { ok: false, error: 'Offer notifications are not configured on the server yet.' };
+  }
+
+  const perm = await Notification.requestPermission();
+  if (perm !== 'granted') {
+    return {
+      ok: false,
+      error: 'Notification permission was blocked. Allow notifications in browser Settings to get hot-batch alerts.',
+    };
+  }
+
+  const activeReg = await waitForActiveServiceWorker('/customer-sw.js', '/');
+  if (!activeReg || !activeReg.active || !activeReg.pushManager) {
+    return {
+      ok: false,
+      error: 'Service worker is still activating — wait 2 seconds and tap again.',
+    };
+  }
+
+  let sub = await activeReg.pushManager.getSubscription();
+  if (!sub) {
+    sub = await activeReg.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: urlBase64ToUint8Array(publicVapidKey),
+    });
+  }
+
+  const res = await fetch('/api/store', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify({ eventType: 'subscribe_customer_push', subscription: sub.toJSON() }),
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    return { ok: false, error: json.error || 'Could not save alert subscription.' };
+  }
+  return { ok: true, subscription: sub };
+}
