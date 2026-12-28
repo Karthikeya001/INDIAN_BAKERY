@@ -1,90 +1,39 @@
 import React, { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
-import { Download, ExternalLink, Printer, QrCode, RefreshCw, Sparkles, Star } from 'lucide-react';
-
-async function buildBrandedPosterPng({ qrUrl, topBadge, title, subtitle, footerLine }) {
-  const qrDataUrl = await QRCode.toDataURL(qrUrl, {
-    width: 420,
-    margin: 2,
-    color: { dark: '#17120F', light: '#FFFFFF' },
-  });
-
-  if (typeof document === 'undefined') return qrDataUrl;
-
-  const canvas = document.createElement('canvas');
-  canvas.width = 640;
-  canvas.height = 840;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return qrDataUrl;
-
-  // Espresso card background
-  ctx.fillStyle = '#17120F';
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-  // Inner saffron border
-  ctx.strokeStyle = '#F2B400';
-  ctx.lineWidth = 6;
-  ctx.strokeRect(20, 20, canvas.width - 40, canvas.height - 40);
-
-  // Top badge
-  ctx.fillStyle = '#F2B400';
-  ctx.font = 'bold 22px system-ui, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.fillText(topBadge.toUpperCase(), canvas.width / 2, 82);
-
-  // Title
-  ctx.fillStyle = '#FFFFFF';
-  ctx.font = 'bold 42px system-ui, sans-serif';
-  ctx.fillText(title, canvas.width / 2, 138, 540);
-
-  // Subtitle (wrapped up to 2 lines)
-  ctx.fillStyle = '#F5EDE0';
-  ctx.font = '600 21px system-ui, sans-serif';
-  const words = String(subtitle || '').split(/\s+/);
-  let line1 = '';
-  let line2 = '';
-  for (const w of words) {
-    if ((line1 + ' ' + w).trim().length <= 42) line1 = (line1 + ' ' + w).trim();
-    else line2 = (line2 + ' ' + w).trim();
-  }
-  ctx.fillText(line1, canvas.width / 2, 184, 540);
-  if (line2) ctx.fillText(line2.slice(0, 44), canvas.width / 2, 212, 540);
-
-  // White QR frame
-  ctx.fillStyle = '#FFFFFF';
-  ctx.fillRect(110, 245, 420, 420);
-
-  await new Promise((resolve) => {
-    const img = new Image();
-    img.onload = () => {
-      ctx.drawImage(img, 125, 260, 390, 390);
-      resolve();
-    };
-    img.onerror = resolve;
-    img.src = qrDataUrl;
-  });
-
-  // Bottom prompt
-  ctx.fillStyle = '#F2B400';
-  ctx.font = 'bold 24px system-ui, sans-serif';
-  ctx.fillText(footerLine, canvas.width / 2, 735, 560);
-
-  ctx.fillStyle = '#BEB3A7';
-  ctx.font = '600 18px system-ui, sans-serif';
-  ctx.fillText('Padmavathi Colony · Mahbubnagar · Open 10 AM – 12 AM', canvas.width / 2, 780, 560);
-
-  return canvas.toDataURL('image/png');
-}
+import {
+  Download,
+  ExternalLink,
+  Lock,
+  Printer,
+  QrCode,
+  RefreshCw,
+  Sparkles,
+  Star,
+  Trash2,
+} from 'lucide-react';
+import { buildBrandedPosterPng, downloadQrPng } from './TableQrGalleryModal';
 
 export default function AdminQrStudio({
   settingsForm,
   setSettingsForm,
+  savedSettings = {},
   shopName = 'INDIAN BAKERY',
   defaultMapsUrl = '',
+  onOpenAllQrs,
+  onRefreshStoreData,
   onError,
 }) {
-  const [tableCount, setTableCount] = useState(8);
+  const savedList = Array.isArray(savedSettings?.saved_table_qrs)
+    ? savedSettings.saved_table_qrs
+    : [];
+  const qrEpoch = Number(savedSettings?.table_qr_epoch || 1);
+
+  const [tableCount, setTableCount] = useState(
+    () => Math.max(8, savedList.filter((q) => q.code !== 'COUNTER').length || 8)
+  );
   const [generatingTables, setGeneratingTables] = useState(false);
+  const [clearingTables, setClearingTables] = useState(false);
+  const [confirmClear, setConfirmClear] = useState(false);
   const [tableQrCards, setTableQrCards] = useState([]);
   const [tableStatusMsg, setTableStatusMsg] = useState('');
   const [reviewQrDataUrl, setReviewQrDataUrl] = useState('');
@@ -99,6 +48,29 @@ export default function AdminQrStudio({
   const reviewHeadline =
     (settingsForm?.googleReviewHeadline || '').trim() ||
     'Loved our bakes at Indian Bakery? Scan to share an honest Google Review!';
+
+  // Render QR images from persisted saved_table_qrs so they never change on reload
+  useEffect(() => {
+    let active = true;
+    Promise.all(
+      savedList.map(async (entry) => {
+        const fullUrl = entry.url?.startsWith('http') ? entry.url : `${origin}${entry.url}`;
+        const qrDataUrl = await QRCode.toDataURL(fullUrl, {
+          width: 220,
+          margin: 1,
+          color: { dark: '#17120F', light: '#FFFFFF' },
+        });
+        return { ...entry, fullUrl, qrDataUrl };
+      })
+    )
+      .then((rendered) => {
+        if (active) setTableQrCards(rendered);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [savedSettings?.saved_table_qrs, origin]);
 
   useEffect(() => {
     let active = true;
@@ -125,41 +97,26 @@ export default function AdminQrStudio({
   const generateAllTableQrs = async () => {
     if (generatingTables) return;
     setGeneratingTables(true);
+    setTableStatusMsg('');
     try {
-      const codes = [
-        ...Array.from({ length: Math.min(20, Math.max(1, Number(tableCount) || 6)) }, (_, i) =>
-          String(i + 1)
-        ),
-        'COUNTER',
-      ];
-      const results = [];
-      for (const code of codes) {
-        const res = await fetch('/api/admin', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          credentials: 'include',
-          body: JSON.stringify({ action: 'sign_table_qr', tableCode: code }),
-        });
-        const json = await res.json().catch(() => ({}));
-        if (!res.ok || !json.url) {
-          throw new Error(json.error || `Could not sign QR for ${code}`);
-        }
-        const fullUrl = `${origin}${json.url}`;
-        const qrDataUrl = await QRCode.toDataURL(fullUrl, {
-          width: 220,
-          margin: 1,
-          color: { dark: '#17120F', light: '#FFFFFF' },
-        });
-        results.push({
-          code,
-          label: code === 'COUNTER' ? 'COUNTER ORDER DESK' : `TABLE ${code}`,
-          fullUrl,
-          qrDataUrl,
-        });
+      const res = await fetch('/api/admin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          action: 'generate_table_qrs',
+          tableCount: Math.min(20, Math.max(1, Number(tableCount) || 8)),
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(json.error || 'Could not generate persistent Table QRs.');
       }
-      setTableQrCards(results);
+      if (onRefreshStoreData) await onRefreshStoreData();
       setTableStatusMsg(
-        `Generated ${Math.max(0, results.length - 1)} Table QR(s) + 1 Counter QR! Tap "Print Page" or download any "Poster PNG" below.`
+        json.addedCount > 0
+          ? `Added ${json.addedCount} permanent QR(s)! Existing Table QRs were kept unchanged.`
+          : `All ${(json.savedTableQrs || []).length} Table & Counter QRs are already locked and saved.`
       );
     } catch (err) {
       if (onError) onError(err.message || 'Could not generate signed Table QRs.');
@@ -168,73 +125,142 @@ export default function AdminQrStudio({
     }
   };
 
-  const downloadPng = (dataUrl, filename) => {
-    const a = document.createElement('a');
-    a.href = dataUrl;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
+  const clearAllTableQrs = async () => {
+    if (clearingTables) return;
+    setClearingTables(true);
+    try {
+      const res = await fetch('/api/admin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ action: 'clear_table_qrs' }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(json.error || 'Could not clear Table QRs.');
+      }
+      setConfirmClear(false);
+      if (onRefreshStoreData) await onRefreshStoreData();
+      setTableStatusMsg('Cleared all QRs! Old printed stickers are invalidated. Generate a fresh batch whenever ready.');
+    } catch (err) {
+      if (onError) onError(err.message || 'Could not clear QRs.');
+    } finally {
+      setClearingTables(false);
+    }
   };
 
   return (
     <div className="space-y-4">
-      {/* 1. Printable Signed Table & Counter QR Generator */}
+      {/* 1. Persistent Printable Table & Counter QR Generator (Owner-Only Lock) */}
       <section className="rounded-[24px] bg-white p-4 soft-card-shadow sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <p className="text-[11px] font-extrabold tracking-wider text-[#A05D29] uppercase">
-              Table Stickers &amp; Counter Ordering Standees
+            <p className="inline-flex items-center gap-1 text-[11px] font-extrabold tracking-wider text-[#A05D29] uppercase">
+              <Lock className="h-3 w-3" />
+              Permanent Locked QRs · Batch v{qrEpoch}
             </p>
             <h3 className="font-display text-lg uppercase text-[#17120F]">
               Table &amp; Counter QR Studio
             </h3>
             <p className="mt-0.5 text-xs text-[#665B54]">
-              Print and stick a signed QR on every table and the counter glass. Scanning skips the
-              door intro, fills the Table # automatically, and unlocks in-shop ordering without GPS.
+              Once generated, Table QRs stay saved forever across IB Owner &amp; IB Counter and never
+              change again unless you click <strong>Clear All QRs</strong>.
             </p>
           </div>
-        </div>
-
-        <div className="mt-3 flex flex-wrap items-end gap-2.5">
-          <div>
-            <label className="mb-1 block text-xs font-extrabold text-[#17120F]">
-              Number of Tables
-            </label>
-            <input
-              type="number"
-              min={1}
-              max={20}
-              value={tableCount}
-              onChange={(e) => setTableCount(e.target.value)}
-              className="min-h-[42px] w-28 rounded-[14px] bg-[#F6F2EB] px-3.5 text-sm font-extrabold text-[#17120F]"
-            />
-          </div>
-          <button
-            type="button"
-            disabled={generatingTables}
-            onClick={generateAllTableQrs}
-            className="inline-flex min-h-[42px] items-center gap-2 rounded-full bg-[#17120F] px-5 text-xs font-extrabold text-[#F2B400] shadow disabled:opacity-50"
-          >
-            {generatingTables ? (
-              <RefreshCw className="h-4 w-4 animate-spin" />
-            ) : (
-              <QrCode className="h-4 w-4" />
-            )}
-            <span>
-              {generatingTables ? 'Signing Table QRs...' : 'Generate Table & Counter QRs'}
-            </span>
-          </button>
-
-          {tableQrCards.length > 0 && (
+          {onOpenAllQrs && (
             <button
               type="button"
-              onClick={() => window.print()}
-              className="inline-flex min-h-[42px] items-center gap-1.5 rounded-full bg-[#F6F2EB] px-4 text-xs font-extrabold text-[#17120F]"
+              onClick={onOpenAllQrs}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-[#F6F2EB] px-4 text-xs font-extrabold text-[#17120F] hover:bg-[#EBE4D8]"
             >
-              <Printer className="h-4 w-4" />
-              <span>Print Page</span>
+              <QrCode className="h-3.5 w-3.5 text-[#A05D29]" />
+              <span>View All QRs Screen ({tableQrCards.length})</span>
             </button>
+          )}
+        </div>
+
+        <div className="mt-3 flex flex-wrap items-end justify-between gap-2.5">
+          <div className="flex flex-wrap items-end gap-2.5">
+            <div>
+              <label className="mb-1 block text-xs font-extrabold text-[#17120F]">
+                Number of Tables (1–20)
+              </label>
+              <input
+                type="number"
+                min={1}
+                max={20}
+                value={tableCount}
+                onChange={(e) => setTableCount(e.target.value)}
+                className="min-h-[42px] w-28 rounded-[14px] bg-[#F6F2EB] px-3.5 text-sm font-extrabold text-[#17120F]"
+              />
+            </div>
+            <button
+              type="button"
+              disabled={generatingTables || clearingTables}
+              onClick={generateAllTableQrs}
+              className="inline-flex min-h-[42px] items-center gap-2 rounded-full bg-[#17120F] px-5 text-xs font-extrabold text-[#F2B400] shadow disabled:opacity-50"
+            >
+              {generatingTables ? (
+                <RefreshCw className="h-4 w-4 animate-spin" />
+              ) : (
+                <QrCode className="h-4 w-4" />
+              )}
+              <span>
+                {generatingTables
+                  ? 'Saving Permanent QRs...'
+                  : tableQrCards.length === 0
+                    ? 'Generate Permanent Table & Counter QRs'
+                    : 'Add Missing Tables (Keep Existing)'}
+              </span>
+            </button>
+
+            {tableQrCards.length > 0 && (
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-full bg-[#F6F2EB] px-4 text-xs font-extrabold text-[#17120F]"
+              >
+                <Printer className="h-4 w-4" />
+                <span>Print Page</span>
+              </button>
+            )}
+          </div>
+
+          {tableQrCards.length > 0 && (
+            <div>
+              {!confirmClear ? (
+                <button
+                  type="button"
+                  disabled={clearingTables}
+                  onClick={() => setConfirmClear(true)}
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-red-50 px-3.5 text-xs font-extrabold text-red-700 ring-1 ring-red-200 hover:bg-red-100"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>Clear All QRs &amp; Start Again</span>
+                </button>
+              ) : (
+                <div className="flex flex-wrap items-center gap-2 rounded-[14px] bg-red-50 p-2 ring-1 ring-red-300">
+                  <span className="text-[11px] font-extrabold text-red-900">
+                    Expire old QRs and start fresh?
+                  </span>
+                  <button
+                    type="button"
+                    disabled={clearingTables}
+                    onClick={clearAllTableQrs}
+                    className="min-h-[34px] rounded-full bg-red-600 px-3 text-[11px] font-extrabold text-white"
+                  >
+                    {clearingTables ? 'Clearing...' : 'Yes, Clear All'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClear(false)}
+                    className="min-h-[34px] rounded-full bg-white px-3 text-[11px] font-bold"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              )}
+            </div>
           )}
         </div>
 
@@ -276,7 +302,7 @@ export default function AdminQrStudio({
                       footerLine: 'Dine-In · Takeaway · Fresh Counter Bakes',
                     });
                     const fileName = `indian-bakery-${card.code.toLowerCase()}-qr.png`;
-                    downloadPng(poster, fileName);
+                    downloadQrPng(poster, fileName);
                     setTableStatusMsg(`Downloaded ${fileName}! Print and stick it at ${card.label}.`);
                   }}
                   className="mt-2 inline-flex min-h-[34px] w-full items-center justify-center gap-1 rounded-full bg-[#17120F] px-3 text-[11px] font-extrabold text-white"
@@ -349,8 +375,10 @@ export default function AdminQrStudio({
                     subtitle: reviewHeadline,
                     footerLine: 'Scan Camera / Google Lens to Review',
                   });
-                  downloadPng(poster, 'indian-bakery-google-review-qr.png');
-                  setReviewStatusMsg('Downloaded indian-bakery-google-review-qr.png! Scroll down and click Review & Save Changes to keep this URL.');
+                  downloadQrPng(poster, 'indian-bakery-google-review-qr.png');
+                  setReviewStatusMsg(
+                    'Downloaded indian-bakery-google-review-qr.png! Scroll down and click Review & Save Changes to keep this URL.'
+                  );
                   setTimeout(() => setReviewStatusMsg(''), 4500);
                 }}
                 className="inline-flex min-h-[42px] items-center gap-2 rounded-full bg-[#17120F] px-5 text-xs font-extrabold text-[#F2B400] shadow disabled:opacity-45"

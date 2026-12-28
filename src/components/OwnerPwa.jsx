@@ -11,6 +11,7 @@ import {
   Lock,
   MessageCircle,
   Power,
+  QrCode,
   RefreshCw,
   Send,
   Settings,
@@ -24,6 +25,7 @@ import AdminOrdersTab from './AdminOrdersTab';
 import AdminSettingsTab from './AdminSettingsTab';
 import GoogleOneTap from './GoogleOneTap';
 import PwaInstallGuideModal from './PwaInstallGuideModal';
+import TableQrGalleryModal from './TableQrGalleryModal';
 
 export default function OwnerPwa({
   user,
@@ -54,6 +56,7 @@ export default function OwnerPwa({
   const [pushMsg, setPushMsg] = useState('');
   const [deferredPrompt, setDeferredPrompt] = useState(null);
   const [installOpen, setInstallOpen] = useState(false);
+  const [qrModalOpen, setQrModalOpen] = useState(false);
 
   const isOwner = Boolean(user?.isOwner);
 
@@ -355,6 +358,14 @@ export default function OwnerPwa({
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setQrModalOpen(true)}
+              className="inline-flex min-h-[38px] items-center gap-1 rounded-full bg-white/15 px-3 text-[11px] font-extrabold text-[#F2B400] hover:bg-white/25"
+            >
+              <QrCode className="h-3.5 w-3.5" />
+              <span>All QRs ({Array.isArray(data?.settings?.saved_table_qrs) ? data.settings.saved_table_qrs.length : 0})</span>
+            </button>
             <a
               href="/counter"
               className="inline-flex min-h-[38px] items-center rounded-full bg-emerald-600 px-3 text-[11px] font-extrabold text-white"
@@ -787,6 +798,8 @@ export default function OwnerPwa({
             ownerEmail={user?.email || ''}
             savingKey={savingId}
             onRunAction={runAction}
+            onRefreshStoreData={() => fetchSnapshot({ silent: true })}
+            onOpenAllQrs={() => setQrModalOpen(true)}
             onError={(m) => setErr(m)}
             saveError={err}
             requiresFreshAuth={needsFreshAuth}
@@ -802,6 +815,44 @@ export default function OwnerPwa({
           />
         )}
       </main>
+
+      {qrModalOpen && (
+        <TableQrGalleryModal
+          savedTableQrs={Array.isArray(data?.settings?.saved_table_qrs) ? data.settings.saved_table_qrs : []}
+          tableQrEpoch={Number(data?.settings?.table_qr_epoch || 1)}
+          shopName={data?.settings?.shop_name || 'INDIAN BAKERY'}
+          isOwner={true}
+          onGenerateMore={async (count) => {
+            const res = await fetch('/api/admin', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              credentials: 'include',
+              body: JSON.stringify({ action: 'generate_table_qrs', tableCount: count }),
+            });
+            const json = await res.json().catch(() => ({}));
+            if (res.ok) {
+              await fetchSnapshot({ silent: true });
+              return { ok: true, addedCount: json.addedCount || 0 };
+            }
+            return { ok: false, error: json.error };
+          }}
+          onClearAll={async () => {
+            const res = await fetch('/api/admin', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              credentials: 'include',
+              body: JSON.stringify({ action: 'clear_table_qrs' }),
+            });
+            const json = await res.json().catch(() => ({}));
+            if (res.ok) {
+              await fetchSnapshot({ silent: true });
+              return { ok: true };
+            }
+            return { ok: false, error: json.error };
+          }}
+          onClose={() => setQrModalOpen(false)}
+        />
+      )}
 
       {installOpen && (
         <PwaInstallGuideModal

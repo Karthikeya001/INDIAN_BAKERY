@@ -327,6 +327,7 @@ test.before(async () => {
     'supabase_upgrade_v10.sql',
     'supabase_upgrade_v11.sql',
     'supabase_upgrade_v12.sql',
+    'supabase_upgrade_v13.sql',
   ];
   for (const file of migrationFiles) {
     const sql = fs.readFileSync(path.join(ROOT, file), 'utf8');
@@ -1213,4 +1214,91 @@ test('16. Google Wallet Loyalty Pass: Generates verifiable RS256 Save URL with s
   delete process.env.GOOGLE_WALLET_ISSUER_ID;
   delete process.env.GOOGLE_WALLET_SA_EMAIL;
   delete process.env.GOOGLE_WALLET_SA_PRIVATE_KEY;
+});
+
+test('17. Real Postgres: Persistent Table QRs never mutate once generated, Staff can view only (403 to generate/clear), Owner Clear expires old stickers', async () => {
+  const restore = installRealPostgresFetchBridge(pool);
+  try {
+    const staffCookie = makeJwtCookie({ sub: 's1', name: 'Staff', email: 'staff@indianbakery.in' });
+    const ownerCookie = makeJwtCookie({ sub: 'o1', name: 'Owner', email: 'owner@indianbakery.in' });
+    const custCookie = makeJwtCookie({ sub: 'cust-pg-1', name: 'Guest', email: 'c@gmail.com' });
+
+    // Staff cannot generate or clear QRs (403)
+    const staffGen = makeMockRes();
+    await adminMod.default(
+      { method: 'POST', headers: { cookie: staffCookie }, body: { action: 'generate_table_qrs', tableCount: 4 } },
+      staffGen
+    );
+    assert.equal(staffGen.statusCode, 403);
+
+    // Owner generates 3 tables + COUNTER
+    const gen1 = makeMockRes();
+    await adminMod.default(
+      { method: 'POST', headers: { cookie: ownerCookie }, body: { action: 'generate_table_qrs', tableCount: 3 } },
+      gen1
+    );
+    assert.equal(gen1.statusCode, 200);
+    assert.equal(gen1.body.savedTableQrs.length, 4);
+    const t1Before = gen1.body.savedTableQrs.find((q) => q.code === '1');
+    assert.ok(t1Before?.sig);
+
+    // Expanding to 5 tables keeps Table 1 signature IDENTICAL
+    const gen2 = makeMockRes();
+    await adminMod.default(
+      { method: 'POST', headers: { cookie: ownerCookie }, body: { action: 'generate_table_qrs', tableCount: 5 } },
+      gen2
+    );
+    assert.equal(gen2.statusCode, 200);
+    assert.equal(gen2.body.savedTableQrs.length, 6);
+    assert.equal(gen2.body.savedTableQrs.find((q) => q.code === '1')?.sig, t1Before.sig);
+
+    // Staff CAN view all saved_table_qrs on GET /api/admin
+    const staffGet = makeMockRes();
+    await adminMod.default({ method: 'GET', headers: { cookie: staffCookie } }, staffGet);
+    assert.equal(staffGet.statusCode, 200);
+    assert.equal(staffGet.body.settings.saved_table_qrs.length, 6);
+
+    // Staff cannot clear QRs (403)
+    const staffClr = makeMockRes();
+    await adminMod.default(
+      { method: 'POST', headers: { cookie: staffCookie }, body: { action: 'clear_table_qrs' } },
+      staffClr
+    );
+    assert.equal(staffClr.statusCode, 403);
+
+    // Owner clears all QRs -> epoch bumps, old Table 1 signature is now rejected (403)
+    const clr = makeMockRes();
+    await adminMod.default(
+      { method: 'POST', headers: { cookie: ownerCookie }, body: { action: 'clear_table_qrs' } },
+      clr
+    );
+    assert.equal(clr.statusCode, 200);
+    assert.equal(clr.body.savedTableQrs.length, 0);
+    assert.ok(clr.body.tableQrEpoch >= 2);
+
+    const oldQrOrder = makeMockRes();
+    await ordersMod.default(
+      {
+        method: 'POST',
+        headers: { cookie: custCookie, 'idempotency-key': 'idem-old-qr-1' },
+        body: {
+          orderMode: 'Dine-In',
+          customerName: 'Guest',
+          customerPhone: '9876500003',
+          tableNumber: 'Table 1',
+          viaTableQr: true,
+          tableSig: t1Before.sig,
+          paymentMethod: 'COD',
+          items: [{ id: 'chocolate-melody', qty: 1, selectedSize: '1 Piece', selectedVariant: 'Classic' }],
+        },
+      },
+      oldQrOrder
+    );
+    assert.equal(oldQrOrder.statusCode, 403);
+
+    // Re-run clear/reset table_qr_epoch back to 1 cleanly for any subsequent test assumptions
+    await pool.query(`update public.bakery_settings set table_qr_epoch = 1, saved_table_qrs = '[]'::jsonb where id = 1`);
+  } finally {
+    restore();
+  }
 });

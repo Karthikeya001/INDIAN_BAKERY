@@ -11,6 +11,7 @@ import {
   Loader2,
   Lock,
   MessageSquareWarning,
+  QrCode,
   RefreshCw,
   RotateCcw,
   Settings,
@@ -33,6 +34,7 @@ import AdminAnalyticsTab from './AdminAnalyticsTab';
 import AdminSettingsTab from './AdminSettingsTab';
 import AdminActivityDrawer from './AdminActivityDrawer';
 import AdminPhonePreview from './AdminPhonePreview';
+import TableQrGalleryModal from './TableQrGalleryModal';
 import { EASE_OUT } from '../utils/motion';
 import { playOrderChime } from '../utils/sound';
 
@@ -68,6 +70,7 @@ export default function AdminDashboard({
   const [undoEntry, setUndoEntry] = useState(null);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [activityOpen, setActivityOpen] = useState(false);
+  const [qrModalOpen, setQrModalOpen] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [highlightedOrderIds, setHighlightedOrderIds] = useState({});
   const [isOffline, setIsOffline] = useState(() =>
@@ -464,6 +467,17 @@ export default function AdminDashboard({
             {isOwner && (
               <button
                 type="button"
+                onClick={() => setQrModalOpen(true)}
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-white/12 px-3.5 text-xs font-bold text-[#F2B400] transition hover:bg-white/22"
+              >
+                <QrCode className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">All QRs</span>
+              </button>
+            )}
+
+            {isOwner && (
+              <button
+                type="button"
                 onClick={() => setActivityOpen(true)}
                 aria-label="Activity log"
                 className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-white/12 px-3.5 text-xs font-bold text-white transition hover:bg-white/22"
@@ -759,6 +773,8 @@ export default function AdminDashboard({
             ownerEmail={user?.email || ''}
             savingKey={savingId}
             onRunAction={runAction}
+            onRefreshStoreData={() => fetchSnapshot({ silent: true })}
+            onOpenAllQrs={() => setQrModalOpen(true)}
             onError={(msg) => setErr(msg)}
             saveError={err}
             requiresFreshAuth={needsFreshAuth}
@@ -808,6 +824,44 @@ export default function AdminDashboard({
         activityLog={data?.activityLog || []}
         onClose={() => setActivityOpen(false)}
       />
+
+      {qrModalOpen && (
+        <TableQrGalleryModal
+          savedTableQrs={Array.isArray(data?.settings?.saved_table_qrs) ? data.settings.saved_table_qrs : []}
+          tableQrEpoch={Number(data?.settings?.table_qr_epoch || 1)}
+          shopName={data?.settings?.shop_name || 'INDIAN BAKERY'}
+          isOwner={Boolean(isOwner)}
+          onGenerateMore={async (count) => {
+            const res = await fetch('/api/admin', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              credentials: 'include',
+              body: JSON.stringify({ action: 'generate_table_qrs', tableCount: count }),
+            });
+            const json = await res.json().catch(() => ({}));
+            if (res.ok) {
+              await fetchSnapshot({ silent: true });
+              return { ok: true, addedCount: json.addedCount || 0 };
+            }
+            return { ok: false, error: json.error };
+          }}
+          onClearAll={async () => {
+            const res = await fetch('/api/admin', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              credentials: 'include',
+              body: JSON.stringify({ action: 'clear_table_qrs' }),
+            });
+            const json = await res.json().catch(() => ({}));
+            if (res.ok) {
+              await fetchSnapshot({ silent: true });
+              return { ok: true };
+            }
+            return { ok: false, error: json.error };
+          }}
+          onClose={() => setQrModalOpen(false)}
+        />
+      )}
 
       {/* Mobile / Tablet Live Phone Preview Sheet */}
       <AnimatePresence>

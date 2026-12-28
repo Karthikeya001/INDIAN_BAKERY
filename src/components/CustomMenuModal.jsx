@@ -52,6 +52,46 @@ const POPULAR_FLAVOURS = [
   'Exotic Fresh Fruit',
 ];
 
+const CAKE_SLOTS = [
+  { label: 'Morning (11 AM – 2 PM)', shortTime: '11 AM – 2 PM', shortLabel: 'Morning', cutoffMinutes: 14 * 60 },
+  { label: 'Afternoon (2 PM – 5 PM)', shortTime: '2 PM – 5 PM', shortLabel: 'Afternoon', cutoffMinutes: 17 * 60 },
+  { label: 'Evening (5 PM – 8 PM)', shortTime: '5 PM – 8 PM', shortLabel: 'Evening', cutoffMinutes: 20 * 60 },
+  { label: 'Late Night (8 PM – 11:30 PM)', shortTime: '8 PM – 11:30 PM', shortLabel: 'Late Night', cutoffMinutes: 23 * 60 + 30 },
+];
+
+function getIstClockNow(now = new Date()) {
+  const dayStr = getIstTodayDateString(now);
+  const parts = new Intl.DateTimeFormat('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    hour: 'numeric',
+    minute: 'numeric',
+    hour12: false,
+  }).formatToParts(now);
+  const hour = Number(parts.find((p) => p.type === 'hour')?.value ?? 12);
+  const minute = Number(parts.find((p) => p.type === 'minute')?.value ?? 0);
+  return { dayStr, totalMins: hour * 60 + minute };
+}
+
+function getUpcomingIstDates(daysCount = 6) {
+  const { dayStr, totalMins } = getIstClockNow();
+  const baseMs = Date.parse(`${dayStr}T00:00:00Z`);
+  const allEndedToday = totalMins >= CAKE_SLOTS[CAKE_SLOTS.length - 1].cutoffMinutes;
+  const list = [];
+  for (let i = 0; i < daysCount; i += 1) {
+    const dt = new Date(baseMs + i * 86400000);
+    const iso = dt.toISOString().slice(0, 10);
+    const weekday = dt.toLocaleDateString('en-IN', { weekday: 'short', timeZone: 'UTC' });
+    const monthDay = dt.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+    list.push({
+      iso,
+      badge: i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : weekday,
+      sub: monthDay,
+      disabled: i === 0 && allEndedToday,
+    });
+  }
+  return list;
+}
+
 export default function CustomMenuModal({
   cart = [],
   user,
@@ -60,6 +100,8 @@ export default function CustomMenuModal({
   storeSettings,
   tableQrCode = '',
   tableSig = '',
+  initialTab = 'menu',
+  onTabChange,
   onAddToCart,
   onRequireSignIn,
   onOrderCreated,
@@ -71,7 +113,11 @@ export default function CustomMenuModal({
   const initialCakeDraft = useMemo(() => loadCheckoutDraft('custom_cake') || {}, []);
   const initialPendingCake = useMemo(() => loadPendingOrderAttempt('custom_cake'), []);
 
-  const [activeTab, setActiveTab] = useState(initialPendingCake?.order ? 'custom' : 'menu'); // 'menu' | 'custom'
+  const [activeTab, setActiveTab] = useState(() =>
+    initialPendingCake?.order ? 'custom' : initialTab || 'menu'
+  ); // 'menu' | 'custom' | 'bulk'
+  const upcomingDates = useMemo(() => getUpcomingIstDates(6), []);
+  const istClock = useMemo(() => getIstClockNow(), []);
   const [selectedGroup, setSelectedGroup] = useState('All');
   const [dietFilter, setDietFilter] = useState('all'); // 'all' | 'veg' | 'nonveg'
   const [query, setQuery] = useState('');
@@ -87,12 +133,25 @@ export default function CustomMenuModal({
     initialCakeDraft.cakeFlavor || 'Chocolate Pista Kunafa'
   );
   const [customMsg, setCustomMsg] = useState(initialCakeDraft.customMsg || '');
-  const [pickupDate, setPickupDate] = useState(
-    () => initialCakeDraft.pickupDate || getIstTodayDateString()
-  );
-  const [pickupSlot, setPickupSlot] = useState(
-    initialCakeDraft.pickupSlot || 'Evening (5 PM – 8 PM)'
-  );
+  const [pickupDate, setPickupDate] = useState(() => {
+    const saved = initialCakeDraft.pickupDate || '';
+    const firstValidDay = upcomingDates.find((d) => !d.disabled)?.iso || getIstTodayDateString();
+    if (!saved || saved < firstValidDay) return firstValidDay;
+    return saved;
+  });
+  const [pickupSlot, setPickupSlot] = useState(() => {
+    const savedSlot = initialCakeDraft.pickupSlot || '';
+    const savedDay = initialCakeDraft.pickupDate || '';
+    const firstValidDay = upcomingDates.find((d) => !d.disabled)?.iso || getIstTodayDateString();
+    const effectiveDay = !savedDay || savedDay < firstValidDay ? firstValidDay : savedDay;
+    if (effectiveDay === istClock.dayStr) {
+      const openSlots = CAKE_SLOTS.filter((s) => istClock.totalMins < s.cutoffMinutes);
+      if (openSlots.some((s) => s.label === savedSlot)) return savedSlot;
+      return openSlots[0]?.label || CAKE_SLOTS[0].label;
+    }
+    return CAKE_SLOTS.some((s) => s.label === savedSlot) ? savedSlot : 'Evening (5 PM – 8 PM)';
+  });
+  const [cakeFlightPhase, setCakeFlightPhase] = useState('idle'); // 'idle' | 'sending' | 'sent'
   const [customerPhone, setCustomerPhone] = useState(initialCakeDraft.customerPhone || '');
   const [pendingCakeOrder, setPendingCakeOrder] = useState(() => initialPendingCake?.order || null);
   const [serverPaymentQr, setServerPaymentQr] = useState(
@@ -128,6 +187,28 @@ export default function CustomMenuModal({
       }),
     [tableQrCode, tableSig, gps, storeSettings]
   );
+
+  useEffect(() => {
+    if (onTabChange) onTabChange(activeTab);
+  }, [activeTab, onTabChange]);
+
+  useEffect(() => {
+    if (pickupDate === istClock.dayStr) {
+      const curSlotObj = CAKE_SLOTS.find((s) => s.label === pickupSlot);
+      if (!curSlotObj || istClock.totalMins >= curSlotObj.cutoffMinutes) {
+        const nextOpen = CAKE_SLOTS.find((s) => istClock.totalMins < s.cutoffMinutes);
+        if (nextOpen) {
+          setPickupSlot(nextOpen.label);
+        } else {
+          const tmr = upcomingDates.find((d) => !d.disabled);
+          if (tmr) {
+            setPickupDate(tmr.iso);
+            setPickupSlot(CAKE_SLOTS[0].label);
+          }
+        }
+      }
+    }
+  }, [pickupDate, pickupSlot, istClock.dayStr, istClock.totalMins, upcomingDates]);
 
   useEffect(() => {
     saveCheckoutDraft('custom_cake', {
@@ -363,7 +444,14 @@ export default function CustomMenuModal({
           : `cake-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
       );
       if (onCelebrateOrder) {
-        onCelebrateOrder({ order: data.order, waUrl });
+        setCakeFlightPhase('sending');
+        setTimeout(() => {
+          setCakeFlightPhase('sent');
+          setTimeout(() => {
+            setCakeFlightPhase('idle');
+            onCelebrateOrder({ order: data.order, waUrl });
+          }, 520);
+        }, 420);
         return;
       }
       setReadyCakeWhatsApp({ order: data.order, waUrl });
@@ -796,39 +884,115 @@ export default function CustomMenuModal({
                   </div>
                 </div>
 
-                {/* Pickup Date, Time Slot & Phone */}
-                <div>
-                  <p className="mb-2 text-xs font-bold tracking-wider text-[var(--ink-muted)] uppercase">
-                    5. Pickup Date, Slot & Contact (4–24 hr Notice)
-                  </p>
-                  <div className="grid gap-3 sm:grid-cols-3">
-                    <input
-                      type="date"
-                      value={pickupDate}
-                      min={getIstTodayDateString()}
-                      onChange={(e) => setPickupDate(e.target.value)}
-                      className="min-h-[44px] rounded-[14px] bg-[var(--card)] px-3 text-xs font-bold text-[var(--ink)] soft-card-shadow"
-                    />
-                    <select
-                      value={pickupSlot}
-                      onChange={(e) => setPickupSlot(e.target.value)}
-                      className="min-h-[44px] rounded-[14px] bg-[var(--card)] px-3 text-xs font-bold text-[var(--ink)] soft-card-shadow"
-                    >
-                      <option>Morning (11 AM – 2 PM)</option>
-                      <option>Afternoon (2 PM – 5 PM)</option>
-                      <option>Evening (5 PM – 8 PM)</option>
-                      <option>Late Night (8 PM – 11:30 PM)</option>
-                    </select>
-                    <input
-                      type="tel"
-                      inputMode="numeric"
-                      maxLength={14}
-                      value={customerPhone}
-                      onChange={(e) => setCustomerPhone(e.target.value)}
-                      placeholder="10-digit Mobile *"
-                      className="min-h-[44px] rounded-[14px] bg-[var(--card)] px-3.5 text-xs font-bold text-[var(--ink)] soft-card-shadow"
-                    />
+                {/* Interactive Custom Cake Date Cards, Live IST Slot Cards & Mobile */}
+                <div className="space-y-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs font-bold tracking-wider text-[var(--ink-muted)] uppercase">
+                      5. Choose Pickup Date &amp; Time Slot
+                    </p>
+                    <span className="rounded-full bg-[var(--surface)] px-2.5 py-0.5 text-[10px] font-bold text-[var(--ink-muted)]">
+                      Only active future slots shown
+                    </span>
                   </div>
+
+                  {/* Quick Horizontal Date Pill Cards */}
+                  <div className="no-scrollbar flex gap-2 overflow-x-auto pb-1">
+                    {upcomingDates.map((d) => {
+                      const active = pickupDate === d.iso;
+                      return (
+                        <button
+                          key={d.iso}
+                          type="button"
+                          disabled={d.disabled}
+                          onClick={() => {
+                            setCakeError('');
+                            setPickupDate(d.iso);
+                          }}
+                          className={`flex min-w-[88px] shrink-0 flex-col items-center rounded-[18px] px-3.5 py-2.5 text-center transition ${
+                            d.disabled
+                              ? 'cursor-not-allowed bg-black/5 text-black/30'
+                              : active
+                                ? 'bg-[#17120F] text-[#F2B400] shadow-md ring-2 ring-[#F2B400]'
+                                : 'bg-[var(--card)] text-[var(--ink)] soft-card-shadow hover:bg-black/5'
+                          }`}
+                        >
+                          <span className="text-[11px] font-extrabold uppercase">
+                            {d.disabled ? 'Closed' : d.badge}
+                          </span>
+                          <span className={`mt-0.5 text-xs font-bold ${active ? 'text-white' : ''}`}>
+                            {d.sub}
+                          </span>
+                        </button>
+                      );
+                    })}
+                    <label className="flex min-w-[106px] shrink-0 cursor-pointer flex-col items-center justify-center rounded-[18px] bg-[var(--surface)] px-3 py-2 text-center text-[11px] font-bold text-[var(--ink)]">
+                      <span className="uppercase text-[#A05D29]">Other Day</span>
+                      <input
+                        type="date"
+                        aria-label="Other custom cake pickup date"
+                        value={pickupDate}
+                        min={upcomingDates.find((d) => !d.disabled)?.iso || getIstTodayDateString()}
+                        onChange={(e) => {
+                          setCakeError('');
+                          if (e.target.value) setPickupDate(e.target.value);
+                        }}
+                        className="mt-0.5 w-full bg-transparent text-center text-[11px] font-extrabold outline-none"
+                      />
+                    </label>
+                  </div>
+
+                  {/* Interactive Time Slot Cards (auto-disable ended slots today) */}
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                    {CAKE_SLOTS.map((slot) => {
+                      const endedToday =
+                        pickupDate === istClock.dayStr && istClock.totalMins >= slot.cutoffMinutes;
+                      const active = pickupSlot === slot.label && !endedToday;
+                      return (
+                        <button
+                          key={slot.label}
+                          type="button"
+                          disabled={endedToday}
+                          onClick={() => {
+                            setCakeError('');
+                            setPickupSlot(slot.label);
+                          }}
+                          className={`rounded-[16px] p-2.5 text-left transition ${
+                            endedToday
+                              ? 'cursor-not-allowed bg-black/5 text-black/35'
+                              : active
+                                ? 'bg-[#17120F] text-white shadow-md ring-2 ring-[#F2B400]'
+                                : 'bg-[var(--card)] text-[var(--ink)] soft-card-shadow hover:bg-black/5'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-1">
+                            <span
+                              className={`text-[11px] font-extrabold uppercase ${
+                                endedToday
+                                  ? 'text-red-500/70'
+                                  : active
+                                    ? 'text-[#F2B400]'
+                                    : 'text-[#A05D29]'
+                              }`}
+                            >
+                              {endedToday ? 'Ended Today' : slot.shortLabel}
+                            </span>
+                            {active && <Check className="h-3.5 w-3.5 text-[#F2B400]" />}
+                          </div>
+                          <p className="mt-0.5 text-xs font-bold">{slot.shortTime}</p>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <input
+                    type="tel"
+                    inputMode="numeric"
+                    maxLength={14}
+                    value={customerPhone}
+                    onChange={(e) => setCustomerPhone(e.target.value)}
+                    placeholder="Your 10-digit Mobile Number *"
+                    className="min-h-[46px] w-full rounded-[16px] bg-[var(--card)] px-4 text-sm font-bold text-[var(--ink)] soft-card-shadow"
+                  />
                 </div>
 
                 {/* Step 2: Mandatory Custom Cake UPI Advance AFTER Server Creates Order */}
@@ -889,6 +1053,30 @@ export default function CustomMenuModal({
                   <p className="rounded-[14px] bg-red-500/12 px-3.5 py-2 text-xs font-bold text-red-700" role="alert">
                     {cakeError}
                   </p>
+                )}
+
+                {/* Animated Sending Cake Request Overlay */}
+                {cakeFlightPhase !== 'idle' && (
+                  <motion.div
+                    initial={{ opacity: 0, scale: 0.96 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    className="rounded-[24px] bg-[#17120F] p-6 text-center text-white shadow-2xl ring-2 ring-[#F2B400]"
+                  >
+                    <motion.div
+                      animate={cakeFlightPhase === 'sending' ? { scale: [1, 1.15, 1] } : { scale: [0.85, 1.08, 1] }}
+                      transition={{ duration: 0.5, repeat: cakeFlightPhase === 'sending' ? Infinity : 0 }}
+                      className={`mx-auto flex h-14 w-14 items-center justify-center rounded-full ${
+                        cakeFlightPhase === 'sent' ? 'bg-emerald-500 text-white' : 'bg-[#F2B400] text-[#17120F]'
+                      }`}
+                    >
+                      <CheckCircle2 className="h-7 w-7" />
+                    </motion.div>
+                    <p className="font-display mt-3 text-2xl uppercase">
+                      {cakeFlightPhase === 'sent'
+                        ? 'Cake Booking Confirmed!'
+                        : 'Sending Cake Order to Counter...'}
+                    </p>
+                  </motion.div>
                 )}
 
                 {/* Send Custom Cake Inquiry Actions */}

@@ -75,22 +75,24 @@ export function normalizeTableCode(raw) {
   return /^[a-zA-Z0-9-]{1,10}$/.test(clean) ? clean.toUpperCase() : '';
 }
 
-export function signTableToken(tableCode) {
+export function signTableToken(tableCode, epoch = 1) {
   const clean = normalizeTableCode(tableCode);
   if (!clean) return '';
+  const ep = Math.max(1, Math.round(Number(epoch || 1)));
+  const msg = ep > 1 ? `ib_table:${clean}:v${ep}` : `ib_table:${clean}`;
   return crypto
     .createHmac('sha256', getSecret())
-    .update(`ib_table:${clean}`)
+    .update(msg)
     .digest('base64url')
     .slice(0, 16);
 }
 
-export function verifyTableToken(tableLabelOrCode, sig) {
+export function verifyTableToken(tableLabelOrCode, sig, epoch = 1) {
   const clean = normalizeTableCode(tableLabelOrCode);
   if (!clean || !sig || typeof sig !== 'string') return false;
   let expected;
   try {
-    expected = signTableToken(clean);
+    expected = signTableToken(clean, epoch);
   } catch {
     return false;
   }

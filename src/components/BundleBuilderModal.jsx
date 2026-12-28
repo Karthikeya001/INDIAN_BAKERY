@@ -78,7 +78,11 @@ export default function BundleBuilderModal({
   const initialDraft = useMemo(() => loadCheckoutDraft('tray') || {}, []);
   const initialPending = useMemo(() => loadPendingOrderAttempt('tray'), []);
 
-  const [step, setStep] = useState('tray'); // 'tray' | 'location' | 'dining' | 'details'
+  const [step, setStep] = useState(() => {
+    const s = initialDraft.step;
+    return ['tray', 'location', 'dining', 'details'].includes(s) && cart.length > 0 ? s : 'tray';
+  }); // 'tray' | 'location' | 'dining' | 'details'
+  const [flightState, setFlightState] = useState('idle'); // 'idle' | 'sending' | 'sent'
   const [orderMode, setOrderMode] = useState(() => {
     if (tableQrCode) return 'Dine-In';
     return initialDraft.orderMode === 'Dine-In' ? 'Dine-In' : 'Counter Pickup';
@@ -136,6 +140,7 @@ export default function BundleBuilderModal({
 
   useEffect(() => {
     saveCheckoutDraft('tray', {
+      step,
       orderMode,
       customerName,
       customerPhone,
@@ -144,7 +149,7 @@ export default function BundleBuilderModal({
       diningPreference,
       orderNote,
     });
-  }, [orderMode, customerName, customerPhone, tableNumber, guestCount, diningPreference, orderNote]);
+  }, [step, orderMode, customerName, customerPhone, tableNumber, guestCount, diningPreference, orderNote]);
 
   useEffect(() => {
     if (pendingUpiOrder) {
@@ -224,12 +229,22 @@ export default function BundleBuilderModal({
 
   const handleDetectGps = async () => {
     setGpsBusy(true);
-    setGpsMsg('');
+    setGpsMsg('Reading your device location (GPS + Wi-Fi)...');
     setFormError('');
     try {
       const coords = await requestCustomerLocation();
       setGps(coords);
-      setGpsMsg(`Bakery location confirmed (±${coords.accuracy}m)`);
+      const km = computeClientZone({
+        orderMode,
+        viaTableQr: false,
+        tableVerified: false,
+        gps: coords,
+        settings: storeSettings,
+      })?.distanceKm;
+      const srcLabel = coords.source === 'network' ? 'Wi-Fi location' : 'GPS';
+      setGpsMsg(
+        `Detected via ${srcLabel}: ${coords.lat}, ${coords.lng} (±${coords.accuracy}m) · ${km ?? '?'} km from Indian Bakery`
+      );
     } catch (err) {
       setGpsMsg(err.message || 'Location unavailable. Please allow Location in your browser.');
     } finally {
@@ -342,7 +357,14 @@ export default function BundleBuilderModal({
       const waUrl = `https://wa.me/${meta.whatsappNumber}?text=${encodeURIComponent(waText)}`;
       clearCheckoutDraft('tray');
       if (onCelebrateOrder) {
-        onCelebrateOrder({ order: data.order, waUrl });
+        setFlightState('sending');
+        setTimeout(() => {
+          setFlightState('sent');
+          setTimeout(() => {
+            setFlightState('idle');
+            onCelebrateOrder({ order: data.order, waUrl });
+          }, 550);
+        }, 450);
         return;
       }
       setReadyWhatsAppOrder({
@@ -408,7 +430,14 @@ export default function BundleBuilderModal({
       setServerPaymentQr(null);
       setUpiUtr('');
       if (onCelebrateOrder) {
-        onCelebrateOrder({ order: data.order, waUrl });
+        setFlightState('sending');
+        setTimeout(() => {
+          setFlightState('sent');
+          setTimeout(() => {
+            setFlightState('idle');
+            onCelebrateOrder({ order: data.order, waUrl });
+          }, 550);
+        }, 450);
         return;
       }
       setReadyWhatsAppOrder({
@@ -520,7 +549,46 @@ export default function BundleBuilderModal({
         )}
 
         {/* Fallback Ready WhatsApp Screen */}
-        {readyWhatsAppOrder ? (
+        {flightState !== 'idle' ? (
+          <motion.div
+            initial={{ opacity: 0, scale: 0.94 }}
+            animate={{ opacity: 1, scale: 1 }}
+            className="mt-6 rounded-[28px] bg-[#17120F] p-8 text-center text-white shadow-2xl ring-2 ring-[#F2B400]"
+          >
+            <motion.div
+              animate={
+                flightState === 'sending'
+                  ? { y: [0, -8, 0], scale: [1, 1.12, 1] }
+                  : { scale: [0.7, 1.1, 1] }
+              }
+              transition={{
+                duration: 0.5,
+                repeat: flightState === 'sending' ? Infinity : 0,
+              }}
+              className={`mx-auto flex h-16 w-16 items-center justify-center rounded-full shadow-lg ${
+                flightState === 'sent'
+                  ? 'bg-emerald-500 text-white'
+                  : 'bg-[#F2B400] text-[#17120F]'
+              }`}
+            >
+              {flightState === 'sent' ? (
+                <CheckCircle2 className="h-9 w-9" />
+              ) : (
+                <ShoppingBag className="h-8 w-8" />
+              )}
+            </motion.div>
+            <h3 className="font-display mt-4 text-3xl uppercase">
+              {flightState === 'sent'
+                ? 'Sent to Bakery Counter!'
+                : 'Sending Order to Counter...'}
+            </h3>
+            <p className="mt-1.5 text-xs font-semibold text-white/75">
+              {flightState === 'sent'
+                ? 'Opening your Token Number & VIP Loyalty Card...'
+                : 'Ringing counter alarm & locking your order token'}
+            </p>
+          </motion.div>
+        ) : readyWhatsAppOrder ? (
           <div className="mt-5 space-y-4">
             <div className="rounded-[22px] border border-emerald-600/35 bg-emerald-500/12 p-5 text-xs">
               <p className="flex items-center gap-2 text-sm font-extrabold text-emerald-900">

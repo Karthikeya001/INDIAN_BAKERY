@@ -351,6 +351,8 @@ export default async function handler(req, res) {
             last_counter_heartbeat_at: settings.last_counter_heartbeat_at,
             fresh_batch_label: settings.fresh_batch_label || '',
             fresh_batch_until: settings.fresh_batch_until || null,
+            saved_table_qrs: Array.isArray(settings.saved_table_qrs) ? settings.saved_table_qrs : [],
+            table_qr_epoch: Number(settings.table_qr_epoch || 1),
           };
 
       const todayMmdd = todayIst.slice(5); // MM-DD
@@ -1552,7 +1554,9 @@ export default async function handler(req, res) {
           .status(400)
           .json({ error: 'Table code must be 1 to 10 letters, numbers, or dashes.' });
       }
-      const sig = signTableToken(cleanTable);
+      const { settings: curSet } = await getStoreSettingsStrict(sb);
+      const qrEpoch = Math.max(1, Math.round(Number(curSet?.table_qr_epoch || 1)));
+      const sig = signTableToken(cleanTable, qrEpoch);
       if (!sig) {
         return res.status(500).json({ error: 'SESSION_SECRET is missing on the server.' });
       }
@@ -1561,6 +1565,113 @@ export default async function handler(req, res) {
         sig,
         url: `/?table=${encodeURIComponent(cleanTable)}&sig=${encodeURIComponent(sig)}`,
       });
+    }
+
+    if (action === 'generate_table_qrs') {
+      const requestedCount = Math.min(20, Math.max(1, Math.round(Number(body.tableCount || 8))));
+      const { settings: curSet, error: sErr } = await getStoreSettingsStrict(sb);
+      if (sErr || !curSet) {
+        return res.status(503).json({ error: 'Cannot load bakery settings to save Table QRs.' });
+      }
+      const qrEpoch = Math.max(1, Math.round(Number(curSet.table_qr_epoch || 1)));
+      const existing = Array.isArray(curSet.saved_table_qrs) ? curSet.saved_table_qrs : [];
+      const existingByCode = new Map(existing.map((q) => [String(q.code || '').toUpperCase(), q]));
+
+      const targetCodes = [
+        ...Array.from({ length: requestedCount }, (_, i) => String(i + 1)),
+        'COUNTER',
+      ];
+      const merged = existing.map((q) => ({ ...q }));
+      let addedCount = 0;
+
+      for (const code of targetCodes) {
+        if (existingByCode.has(code)) continue;
+        const sig = signTableToken(code, qrEpoch);
+        if (!sig) {
+          return res.status(500).json({ error: 'SESSION_SECRET is missing on the server.' });
+        }
+        const entry = {
+          code,
+          label: code === 'COUNTER' ? 'COUNTER ORDER DESK' : `TABLE ${code}`,
+          sig,
+          url: `/?table=${encodeURIComponent(code)}&sig=${encodeURIComponent(sig)}`,
+          epoch: qrEpoch,
+          createdAt: new Date().toISOString(),
+        };
+        existingByCode.set(code, entry);
+        merged.push(entry);
+        addedCount += 1;
+      }
+
+      merged.sort((a, b) => {
+        if (a.code === 'COUNTER') return 1;
+        if (b.code === 'COUNTER') return -1;
+        return Number(a.code || 999) - Number(b.code || 999);
+      });
+
+      const { data: updatedSet, error: upErr } = await sb
+        .from('bakery_settings')
+        .update({ saved_table_qrs: merged, updated_at: new Date().toISOString() })
+        .eq('id', 1)
+        .select()
+        .single();
+
+      if (upErr) {
+        return res.status(400).json({
+          error: 'Could not save persistent QRs. Run supabase_upgrade_v13.sql in Supabase first.',
+        });
+      }
+
+      await logAdminActivity(sb, {
+        actor,
+        actionType: 'generate_table_qrs',
+        targetId: 'table_qrs',
+        oldValues: { count: existing.length },
+        newValues: { count: merged.length, added: addedCount },
+        summary: addedCount > 0
+          ? `Added ${addedCount} locked Table/Counter QR(s) (Total: ${merged.length})`
+          : `Kept existing ${merged.length} locked Table/Counter QRs unchanged`,
+      });
+
+      return res.status(200).json({
+        savedTableQrs: updatedSet.saved_table_qrs || merged,
+        addedCount,
+      });
+    }
+
+    if (action === 'clear_table_qrs') {
+      const { settings: curSet, error: sErr } = await getStoreSettingsStrict(sb);
+      if (sErr || !curSet) {
+        return res.status(503).json({ error: 'Cannot load bakery settings.' });
+      }
+      const prevCount = Array.isArray(curSet.saved_table_qrs) ? curSet.saved_table_qrs.length : 0;
+      const nextEpoch = Math.max(1, Math.round(Number(curSet.table_qr_epoch || 1))) + 1;
+
+      const { error: clrErr } = await sb
+        .from('bakery_settings')
+        .update({
+          saved_table_qrs: [],
+          table_qr_epoch: nextEpoch,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', 1);
+
+      if (clrErr) {
+        return res.status(400).json({
+          error: 'Could not clear QRs. Run supabase_upgrade_v13.sql in Supabase first.',
+        });
+      }
+
+      await logAdminActivity(sb, {
+        actor,
+        actionType: 'clear_table_qrs',
+        targetId: 'table_qrs',
+        oldValues: { count: prevCount, epoch: nextEpoch - 1 },
+        newValues: { count: 0, epoch: nextEpoch },
+        summary: `Cleared all ${prevCount} Table/Counter QRs & invalidated old stickers (v${nextEpoch})`,
+      });
+
+      return res.status(200).json({ savedTableQrs: [], tableQrEpoch: nextEpoch });
     }
 
     if (action === 'upload_media') {

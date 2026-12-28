@@ -149,6 +149,8 @@ export default function AdminSettingsTab({
   ownerEmail = '',
   savingKey,
   onRunAction,
+  onRefreshStoreData = null,
+  onOpenAllQrs = null,
   onError,
   saveError = '',
   requiresFreshAuth = false,
@@ -809,10 +811,13 @@ export default function AdminSettingsTab({
         <AdminQrStudio
           settingsForm={settingsForm}
           setSettingsForm={setSettingsForm}
+          savedSettings={savedSettings}
           shopName={settingsForm.shopName || 'INDIAN BAKERY'}
           defaultMapsUrl={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
             `${settingsForm.shopLat || 16.753488},${settingsForm.shopLng || 78.022172}`
           )}`}
+          onOpenAllQrs={onOpenAllQrs}
+          onRefreshStoreData={onRefreshStoreData}
           onError={onError}
         />
 

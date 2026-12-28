@@ -456,7 +456,6 @@ export default async function handler(req, res) {
     const notes = String(body.notes || '').trim().slice(0, 200);
     const viaTableQr = Boolean(body.viaTableQr && tableNumber);
     const tableSig = String(body.tableSig || '').trim().slice(0, 64);
-    const tableVerified = viaTableQr && verifyTableToken(tableNumber, tableSig);
 
     if (orderMode === 'Dine-In' && !tableNumber) {
       return res.status(400).json({ error: 'Please choose which Table Number your order should be served to.' });
@@ -468,6 +467,8 @@ export default async function handler(req, res) {
         error: 'Ordering is temporarily paused while the counter database reconnects. Please call +91 96666 69169.',
       });
     }
+    const qrEpoch = Math.max(1, Math.round(Number(settings?.table_qr_epoch || 1)));
+    const tableVerified = viaTableQr && verifyTableToken(tableNumber, tableSig, qrEpoch);
     const storeStatus = getIstStoreStatus(settings);
 
     if (!storeStatus.isOpen && orderMode !== 'Custom Cake') {

@@ -16,6 +16,7 @@ import {
   PackageCheck,
   Phone,
   Printer,
+  QrCode,
   RefreshCw,
   ShoppingBag,
   Smartphone,
@@ -37,6 +38,7 @@ import { printThermalOrderSlip } from '../utils/thermalPrint';
 import AdminMenuTab from './AdminMenuTab';
 import GoogleOneTap from './GoogleOneTap';
 import PwaInstallGuideModal from './PwaInstallGuideModal';
+import TableQrGalleryModal from './TableQrGalleryModal';
 
 function getPaymentBadge(ord) {
   if (ord.payment_status === 'paid') {
@@ -556,6 +558,7 @@ export default function CounterPwa({
   const [pushMsg, setPushMsg] = useState('');
   const [deferredPrompt, setDeferredPrompt] = useState(null);
   const [installOpen, setInstallOpen] = useState(false);
+  const [qrModalOpen, setQrModalOpen] = useState(false);
 
   const hasAccess = Boolean(user?.isOwner || user?.isStaff);
 
@@ -966,6 +969,16 @@ export default function CounterPwa({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setQrModalOpen(true)}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-white/15 px-3.5 py-2 text-[11px] font-extrabold text-white hover:bg-white/25"
+            >
+              <QrCode className="h-3.5 w-3.5 text-[#F2B400]" />
+              <span>
+                All Table QRs ({Array.isArray(data?.settings?.saved_table_qrs) ? data.settings.saved_table_qrs.length : 0})
+              </span>
+            </button>
             <a
               href="/token"
               target="_blank"
@@ -1162,6 +1175,16 @@ export default function CounterPwa({
           />
         )}
       </main>
+
+      {qrModalOpen && (
+        <TableQrGalleryModal
+          savedTableQrs={Array.isArray(data?.settings?.saved_table_qrs) ? data.settings.saved_table_qrs : []}
+          tableQrEpoch={Number(data?.settings?.table_qr_epoch || 1)}
+          shopName={data?.settings?.shop_name || 'INDIAN BAKERY'}
+          isOwner={false}
+          onClose={() => setQrModalOpen(false)}
+        />
+      )}
 
       {installOpen && (
         <PwaInstallGuideModal

@@ -100,12 +100,27 @@ export default function App() {
     return /^[A-Za-z0-9_-]{16,128}$/.test(s) ? s : '';
   });
 
-  // Skip the door intro immediately for /admin or Table QR links (?table=...)
+  const savedView = useMemo(() => {
+    try {
+      if (typeof window === 'undefined') return '';
+      return sessionStorage.getItem('ib_active_ui_view') || '';
+    } catch {
+      return '';
+    }
+  }, []);
+
+  // Skip the door intro on refresh ONLY when resuming an active ordering/modal flow (or /admin, /token, Table QR);
+  // keep Door Intro enabled when refreshing while browsing the homepage.
   const [showEntrance, setShowEntrance] = useState(() => {
     if (typeof window === 'undefined') return true;
     const isAd = window.location.pathname === '/admin' || window.location.pathname === '/token';
     const hasTable = new URLSearchParams(window.location.search).has('table');
-    return !isAd && !hasTable;
+    const resumingModal = Boolean(
+      loadPendingOrderAttempt('tray') ||
+        loadPendingOrderAttempt('custom_cake') ||
+        ['tray', 'full_menu', 'custom_cake', 'orders', 'loyalty'].includes(savedView)
+    );
+    return !isAd && !hasTable && !resumingModal;
   });
 
   const [baseProducts, setBaseProducts] = useState(PRODUCTS);
@@ -146,10 +161,22 @@ export default function App() {
   const [activeNav, setActiveNav] = useState('home');
 
   const [selectedProduct, setSelectedProduct] = useState(null);
-  const [bundleOpen, setBundleOpen] = useState(() => Boolean(loadPendingOrderAttempt('tray')));
-  const [orderModalOpen, setOrderModalOpen] = useState(false);
-  const [vipFlow, setVipFlow] = useState(null);
-  const [fullMenuOpen, setFullMenuOpen] = useState(false);
+  const [bundleOpen, setBundleOpen] = useState(
+    () => Boolean(loadPendingOrderAttempt('tray')) || savedView === 'tray'
+  );
+  const [orderModalOpen, setOrderModalOpen] = useState(() => savedView === 'orders');
+  const [vipFlow, setVipFlow] = useState(() =>
+    savedView === 'loyalty' ? { order: null, waUrl: '', initialStep: 'loyalty' } : null
+  );
+  const [fullMenuOpen, setFullMenuOpen] = useState(
+    () =>
+      Boolean(loadPendingOrderAttempt('custom_cake')) ||
+      savedView === 'full_menu' ||
+      savedView === 'custom_cake'
+  );
+  const [fullMenuInitialTab, setFullMenuInitialTab] = useState(() =>
+    savedView === 'custom_cake' || Boolean(loadPendingOrderAttempt('custom_cake')) ? 'custom' : 'menu'
+  );
   const [readyWhatsAppUrl, setReadyWhatsAppUrl] = useState('');
   const [copiedInAppUrl, setCopiedInAppUrl] = useState(false);
   const inAppBrowserName = useMemo(() => detectInAppBrowserName(), []);
@@ -189,6 +216,19 @@ export default function App() {
   const [introCooldown, setIntroCooldown] = useState(false);
   const [entranceSeq, setEntranceSeq] = useState(0);
   const pendingWhatsAppRef = useRef(null);
+
+  useEffect(() => {
+    try {
+      let next = '';
+      if (vipFlow?.initialStep === 'loyalty') next = 'loyalty';
+      else if (bundleOpen) next = 'tray';
+      else if (fullMenuOpen) next = fullMenuInitialTab === 'custom' ? 'custom_cake' : 'full_menu';
+      else if (orderModalOpen) next = 'orders';
+      sessionStorage.setItem('ib_active_ui_view', next);
+    } catch {
+      // ignore storage failure
+    }
+  }, [bundleOpen, fullMenuOpen, fullMenuInitialTab, orderModalOpen, vipFlow]);
 
   const trackEvent = useCallback((eventType, productId = '') => {
     fetch('/api/store', {
@@ -1871,6 +1911,8 @@ export default function App() {
             storeSettings={storeSettings}
             tableQrCode={tableQrCode}
             tableSig={tableSig}
+            initialTab={fullMenuInitialTab}
+            onTabChange={(t) => setFullMenuInitialTab(t === 'custom' ? 'custom' : 'menu')}
             onAddToCart={(item) => handleAddToCart(item)}
             onRequireSignIn={() => setSignInGateOpen(true)}
             onOrderCreated={() => refreshLiveStore()}

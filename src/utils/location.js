@@ -10,12 +10,8 @@ export function haversineKm(lat1, lng1, lat2, lng2) {
   return Math.round(R * c * 100) / 100;
 }
 
-export function requestCustomerLocation() {
+function readPositionOnce(options) {
   return new Promise((resolve, reject) => {
-    if (typeof navigator === 'undefined' || !navigator.geolocation) {
-      reject(new Error('Location is not supported in this browser.'));
-      return;
-    }
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         resolve({
@@ -24,16 +20,51 @@ export function requestCustomerLocation() {
           accuracy: Math.round(pos.coords.accuracy || 0),
         });
       },
-      (err) => {
-        if (err.code === 1) {
-          reject(new Error('Location permission denied. Ordering requires being inside Indian Bakery (scan a Table/Counter QR or allow GPS).'));
-        } else {
-          reject(new Error('Could not detect GPS right now. Scan a Table/Counter QR inside the bakery to order cleanly.'));
-        }
-      },
-      { enableHighAccuracy: true, timeout: 9000, maximumAge: 60000 }
+      (err) => reject(err),
+      options
     );
   });
+}
+
+export async function requestCustomerLocation() {
+  if (typeof navigator === 'undefined' || !navigator.geolocation) {
+    throw new Error('Location is not supported in this browser.');
+  }
+
+  // Pass 1: high-accuracy GPS (short timeout so indoors/desktop doesn't stall forever)
+  try {
+    const pos = await readPositionOnce({
+      enableHighAccuracy: true,
+      timeout: 6500,
+      maximumAge: 60000,
+    });
+    return { ...pos, source: 'gps' };
+  } catch (err) {
+    if (err?.code === 1) {
+      throw new Error(
+        'Location permission denied. Allow Location in your browser bar (lock icon) or scan a Table QR inside Indian Bakery.'
+      );
+    }
+  }
+
+  // Pass 2: fast Wi-Fi / IP-assisted browser location fallback (fixes laptops & indoor concrete roofs)
+  try {
+    const pos = await readPositionOnce({
+      enableHighAccuracy: false,
+      timeout: 7500,
+      maximumAge: 180000,
+    });
+    return { ...pos, source: 'network' };
+  } catch (err2) {
+    if (err2?.code === 1) {
+      throw new Error(
+        'Location permission denied. Allow Location in your browser bar or scan a Table QR inside Indian Bakery.'
+      );
+    }
+    throw new Error(
+      'Your device did not return a GPS fix (common on desktop PCs without Wi-Fi location). Try on your phone or scan a Table QR inside the bakery.'
+    );
+  }
 }
 
 export function computeClientZone({ orderMode, viaTableQr, tableVerified = false, gps, settings }) {
