@@ -79,8 +79,8 @@ export function CinematicWelcomeBanner({ onExploreMenu, onOpenFullMenu }) {
               className="mt-3 hidden max-w-2xl text-base leading-relaxed text-white/80 sm:block"
             >
               14+ years of Mahbubnagar’s favourite celebration cakes, ₹20–₹25 counter pastries,
-              loaded dessert jars, smoky tikka rolls, and thick shakes. Order straight to your
-              table or doorstep via WhatsApp.
+              loaded dessert jars, smoky tikka rolls, and thick shakes. Scan at your table for
+              Dine-In or pick up fresh at the Counter.
             </motion.p>
 
             <motion.div

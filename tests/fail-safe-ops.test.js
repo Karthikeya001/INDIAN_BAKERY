@@ -164,24 +164,23 @@ test('Fail-Safe 1: DB error in menu_items or bakery_settings pauses ordering and
   }
 });
 
-test('Fail-Safe 2: Missing or >2 min stale counter heartbeat during shop hours pauses ordering & returns phone number', async () => {
+test('Fail-Safe 2: Missing or >2 min stale counter heartbeat marks counterOffline telemetry without locking in-shop Dine-In/Counter orders', async () => {
   const noonIstUtc = new Date('2026-12-24T06:30:00Z'); // 12:00 PM IST
   const staleHeartbeat = new Date(noonIstUtc.getTime() - 180 * 1000).toISOString(); // 3 mins old
 
   const st = getIstStoreStatus(
     {
       manual_open_override: 'auto',
-      delivery_enabled: true,
+      delivery_enabled: false,
       phone_display: '096666 69169',
       last_counter_heartbeat_at: staleHeartbeat,
     },
     noonIstUtc
   );
 
-  assert.equal(st.isOpen, false);
+  assert.equal(st.isOpen, true);
   assert.equal(st.counterOffline, true);
-  assert.equal(st.orderingPaused, true);
-  assert.match(st.statusText, /096666 69169/);
+  assert.equal(st.orderingPaused, false);
 
   // Counter heartbeat action restores heartbeat timestamp
   const mock = installFailSafeMock({ settings: { last_counter_heartbeat_at: staleHeartbeat } });

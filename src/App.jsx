@@ -461,7 +461,7 @@ export default function App() {
   useEffect(() => {
     const interval = setInterval(() => {
       setStoreStatus((prev) => {
-        if (prev?.counterOffline || prev?.dbUnavailable || prev?.orderingPaused) {
+        if (prev?.dbUnavailable || prev?.orderingPaused) {
           return prev;
         }
         const nextClock = getStoreOpenStatus(new Date(), storeSettingsRef.current);
@@ -1024,7 +1024,7 @@ export default function App() {
           </div>
         )}
 
-        {/* Fail-Safe Ordering Paused Banner (DB Outage or Counter Device Offline) */}
+        {/* Fail-Safe Ordering Paused Banner (DB Outage or Browser Offline) */}
         {liveStoreChecked && storeStatus.orderingPaused && (
           <div className="mx-auto max-w-[1200px] px-4 pt-3">
             <div
@@ -1035,7 +1035,7 @@ export default function App() {
                 <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-red-600" />
                 <div>
                   <p className="font-extrabold uppercase text-red-800">
-                    Online Ordering Temporarily Paused
+                    Table &amp; Counter Ordering Temporarily Paused
                   </p>
                   <p className="mt-0.5 text-red-900">{storeStatus.statusText}</p>
                 </div>

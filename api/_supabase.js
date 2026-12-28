@@ -445,7 +445,9 @@ export function getIstStoreStatus(settings, now = new Date()) {
     const counterFresh = Number.isFinite(hbMs) && hbMs > 0 && now.getTime() - hbMs <= 120 * 1000;
     const counterOffline = wantOpen && !counterFresh;
 
-    const isOpen = wantOpen && !counterOffline;
+    // Dine-In & At-Counter only: customers are physically at the shop, so a stale counter
+    // heartbeat must never lock out table QR / counter orders (push notifications still wake phones).
+    const isOpen = wantOpen;
     const isDeliveryOpen = false;
 
     let shortStatus = isOpen ? 'Open till 12 AM' : 'Opens 10 AM';
@@ -453,9 +455,6 @@ export function getIstStoreStatus(settings, now = new Date()) {
     if (manual === 'closed') {
       shortStatus = 'Closed by Counter';
       statusText = 'Temporarily Closed by Counter';
-    } else if (counterOffline) {
-      shortStatus = `Call ${phoneDisplay}`;
-      statusText = `Online Ordering Paused (Counter Device Offline) · Call ${phoneDisplay}`;
     } else if (manual === 'open' && !scheduledOpen) {
       shortStatus = 'Open Now (Special)';
       statusText = 'Open Now · Extended Counter Hours';
@@ -464,7 +463,7 @@ export function getIstStoreStatus(settings, now = new Date()) {
     return {
       isOpen,
       isDeliveryOpen,
-      orderingPaused: counterOffline,
+      orderingPaused: false,
       counterOffline,
       manualOverride: manual,
       shortStatus,

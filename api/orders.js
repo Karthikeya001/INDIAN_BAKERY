@@ -451,13 +451,6 @@ export default async function handler(req, res) {
     }
     const storeStatus = getIstStoreStatus(settings);
 
-    if (storeStatus.counterOffline) {
-      return res.status(503).json({
-        error: `Online ordering is paused because the counter device has not checked in. Please call ${
-          settings.phone_display || '096666 69169'
-        }.`,
-      });
-    }
     if (!storeStatus.isOpen && orderMode !== 'Custom Cake') {
       return res.status(400).json({
         error: 'Store counter is currently closed (10:00 AM – 12:00 AM). You can schedule a Custom Cake at the counter.',
