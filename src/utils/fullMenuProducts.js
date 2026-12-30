@@ -150,6 +150,8 @@ export function buildAllHomeMenuProducts({
 
       const dedicatedScene = `/assets/scenes/${item.id}.webp`;
       const dedicatedCutout = `/assets/cutouts/${item.id}.webp`;
+      const customFallbackScene =
+        item.id === 'cake-rv-1kg' ? '/assets/scenes/cake-rv-half.webp' : group.thumb;
       const overrideImg =
         ov?.imageUrl && ov.imageUrl.trim() && ov.imageUrl !== group.thumb
           ? ov.imageUrl.trim()
@@ -180,7 +182,7 @@ export function buildAllHomeMenuProducts({
         colourWorld: style.colourWorld,
         sceneImage: overrideImg || dedicatedScene,
         cutoutImage: overrideImg || dedicatedCutout,
-        fallbackSceneImage: group.thumb,
+        fallbackSceneImage: customFallbackScene,
         fallbackCutoutImage: style.fallbackCutout,
         ingredients: style.ingredients,
         ingredientList: [
