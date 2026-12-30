@@ -104,6 +104,7 @@ export default function CustomMenuModal({
   initialTab = 'menu',
   onTabChange,
   onAddToCart,
+  onSelectProduct,
   onRequireSignIn,
   onOrderCreated,
   onCelebrateOrder,
@@ -646,37 +647,58 @@ export default function CustomMenuModal({
                             const qty = getQtyInTray(item.id);
                             const flashing = justAddedId === item.id;
                             return (
-                              <motion.div
-                                key={item.id}
-                                initial={prefersReduced ? {} : { opacity: 0, y: 8 }}
-                                animate={{ opacity: 1, y: 0 }}
-                                transition={{
-                                  duration: 0.28,
-                                  delay: Math.min(idx * 0.025, 0.2),
-                                  ease: EASE_OUT,
-                                }}
-                                className="flex items-center justify-between gap-3 rounded-[18px] bg-[var(--card)] p-3.5 soft-card-shadow transition hover:-translate-y-0.5"
-                              >
-                                <div className="min-w-0">
-                                  <div className="flex items-center gap-2">
-                                    <VegMark veg={item.veg} />
-                                    <span className="truncate text-sm font-bold text-[var(--ink)]">
-                                      {item.name}
-                                    </span>
+                                <motion.div
+                                  key={item.id}
+                                  initial={prefersReduced ? {} : { opacity: 0, y: 8 }}
+                                  animate={{ opacity: 1, y: 0 }}
+                                  transition={{
+                                    duration: 0.28,
+                                    delay: Math.min(idx * 0.025, 0.2),
+                                    ease: EASE_OUT,
+                                  }}
+                                  onClick={() => {
+                                    if (onSelectProduct) onSelectProduct(item);
+                                  }}
+                                  className="flex cursor-pointer items-center justify-between gap-3 rounded-[18px] bg-[var(--card)] p-3.5 soft-card-shadow transition hover:-translate-y-0.5"
+                                >
+                                  <div className="flex min-w-0 items-center gap-3">
+                                    <img
+                                      src={`/assets/scenes/${item.id}.webp`}
+                                      onError={(e) => {
+                                        const fb = group.thumb;
+                                        if (fb && !e.currentTarget.dataset.fbApplied) {
+                                          e.currentTarget.dataset.fbApplied = '1';
+                                          e.currentTarget.src = fb;
+                                        }
+                                      }}
+                                      alt={item.name}
+                                      loading="lazy"
+                                      className="h-12 w-12 shrink-0 rounded-[12px] object-cover"
+                                    />
+                                    <div className="min-w-0">
+                                      <div className="flex items-center gap-2">
+                                        <VegMark veg={item.veg} />
+                                        <span className="truncate text-sm font-bold text-[var(--ink)]">
+                                          {item.name}
+                                        </span>
+                                      </div>
+                                      <p className="mt-1 truncate text-[11px] text-[var(--ink-muted)]">
+                                        {item.note} · Tap for full view
+                                      </p>
+                                    </div>
                                   </div>
-                                  <p className="mt-1 truncate text-[11px] text-[var(--ink-muted)]">
-                                    {item.note}
-                                  </p>
-                                </div>
 
-                                <div className="flex shrink-0 items-center gap-2.5">
-                                  <span className="font-display text-lg text-[var(--ink)]">
-                                    ₹{item.price}
-                                  </span>
-                                  <motion.button
-                                    whileTap={PRESS_TAP}
-                                    disabled={!item.inStock}
-                                    onClick={() => handleTapAdd(item, group)}
+                                  <div className="flex shrink-0 items-center gap-2.5">
+                                    <span className="font-display text-lg text-[var(--ink)]">
+                                      ₹{item.price}
+                                    </span>
+                                    <motion.button
+                                      whileTap={PRESS_TAP}
+                                      disabled={!item.inStock}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleTapAdd(item, group);
+                                      }}
                                     className={`flex min-h-[38px] items-center gap-1 rounded-full px-3.5 text-xs font-bold transition disabled:cursor-not-allowed disabled:opacity-45 ${
                                       !item.inStock
                                         ? 'bg-neutral-400 text-white'

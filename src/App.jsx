@@ -27,6 +27,7 @@ import { CATEGORIES, PRODUCTS, REAL_COMBOS, STORE_INFO } from './data/bakeryData
 import { TELUGU_CATEGORIES, TELUGU_DISHES, TELUGU_UI } from './data/teluguMenu';
 import { detectInAppBrowserName } from './utils/browserEnv';
 import { loadPendingOrderAttempt } from './utils/checkoutStorage';
+import { buildAllHomeMenuProducts, HOME_CATEGORIES } from './utils/fullMenuProducts';
 import { EASE_OUT, PRESS_TAP } from './utils/motion';
 import { getStoreOpenStatus } from './utils/hours';
 import { reconcileSavedCart } from './utils/cartSync';
@@ -57,13 +58,6 @@ const THEMES = [
   { id: 'cafe', label: 'Soft Café' },
   { id: 'luxury', label: 'Dark Luxury' },
 ];
-
-const DEFAULT_COLOUR_BY_CAT = {
-  'Celebration Cakes': { light: '#1F4D37', dark: '#102A1E', accent: '#FBBF24' },
-  'Pastries & Jars': { light: '#961E31', dark: '#4F0B16', accent: '#FDA4AF' },
-  'Rolls & Cafe Bites': { light: '#A14022', dark: '#5C200E', accent: '#FDBA74' },
-  'Shakes & Coolers': { light: '#8A5A2B', dark: '#472C12', accent: '#FDE047' },
-};
 
 const SPOTLIGHT_IDS = [
   'chicken-tikka-roll',
@@ -397,75 +391,15 @@ export default function App() {
     }).catch(() => {});
   }, [tableQrCode]);
 
-  const menuProducts = useMemo(() => {
-    const mappedBase = baseProducts
-      .filter((p) => {
-        const ov = menuOverrides[p.id];
-        return !(ov?.isHidden || ov?.isDeleted);
-      })
-      .map((p) => {
-        const ov = menuOverrides[p.id];
-        if (!ov) return p;
-        const nextImg = ov.imageUrl && ov.imageUrl.trim() ? ov.imageUrl : p.sceneImage;
-        return {
-          ...p,
-          name: ov.name || p.name,
-          category: CATEGORIES.includes(ov.category) ? ov.category : p.category,
-          oneLine: ov.description || p.oneLine,
-          description: ov.description || p.description,
-          badge: ov.badge || p.badge,
-          veg: ov.veg !== undefined ? Boolean(ov.veg) : p.veg,
-          egglessOption: ov.egglessOption !== undefined ? Boolean(ov.egglessOption) : p.egglessOption,
-          price: ov.price ?? p.price,
-          sizes: (p.sizes || []).map((sz, idx) => {
-            const ovSz = Array.isArray(ov.sizes) ? ov.sizes.find((s) => s.label === sz.label) : null;
-            if (ovSz && Number.isFinite(Number(ovSz.price))) {
-              return { ...sz, price: Number(ovSz.price) };
-            }
-            return idx === 0 && ov.price !== undefined ? { ...sz, price: Number(ov.price) } : sz;
-          }),
-          inStock: ov.inStock ?? p.inStock,
-          bestseller: ov.bestseller ?? p.bestseller,
-          sceneImage: nextImg,
-          stockLabel: (ov.inStock ?? p.inStock) ? p.stockLabel : 'Sold Out Today',
-        };
-      });
-
-    const mappedCustom = (customMenuItems || [])
-      .filter((c) => c.isFeatured !== false)
-      .map((c) => {
-        const cat = CATEGORIES.includes(c.category) ? c.category : 'Pastries & Jars';
-        const col = DEFAULT_COLOUR_BY_CAT[cat] || DEFAULT_COLOUR_BY_CAT['Pastries & Jars'];
-        const img = c.imageUrl || '/assets/scenes/chicken-tikka-roll.webp';
-        return {
-          id: c.id,
-          slug: c.id,
-          name: c.name,
-          shortWord: c.name.split(' ')[0].toUpperCase().slice(0, 8),
-          category: cat,
-          price: c.price,
-          swiggyPrice: null,
-          badge: c.badge || 'Fresh Counter',
-          veg: Boolean(c.veg),
-          egglessOption: Boolean(c.egglessOption),
-          bestseller: Boolean(c.bestseller),
-          inStock: c.inStock !== false,
-          stockLabel: c.inStock !== false ? 'Fresh at Counter' : 'Sold Out Today',
-          oneLine: c.description || 'Prepared fresh daily at Indian Bakery counter.',
-          description: c.description || 'Prepared fresh daily at Indian Bakery counter.',
-          colourWorld: col,
-          sceneImage: img,
-          cutoutImage: img,
-          ingredients: [],
-          ingredientList: ['Freshly prepared at Indian Bakery counter'],
-          dietaryNote: c.egglessOption ? 'Eggless preparation available.' : 'Counter fresh batch.',
-          sizes: [{ id: 'std', label: 'Regular', detail: `₹${c.price}`, price: Number(c.price) }],
-          variants: c.veg ? (c.egglessOption ? ['Eggless', 'Classic'] : ['Classic']) : ['Classic'],
-        };
-      });
-
-    return [...mappedBase, ...mappedCustom];
-  }, [baseProducts, menuOverrides, customMenuItems]);
+  const menuProducts = useMemo(
+    () =>
+      buildAllHomeMenuProducts({
+        baseProducts,
+        menuOverrides,
+        customMenuItems,
+      }),
+    [baseProducts, menuOverrides, customMenuItems]
+  );
 
   useEffect(() => {
     const interval = setInterval(() => {
@@ -624,13 +558,15 @@ export default function App() {
 
   const filteredProducts = useMemo(() => {
     return menuProducts.filter((p) => {
-      const catOk = activeCategory === 'All' || p.category === activeCategory;
+      const targetCat = p.homeCategory || p.category;
+      const catOk = activeCategory === 'All' || targetCat === activeCategory;
       const dietOk = dietFilter === 'all' || (dietFilter === 'veg' ? p.veg : !p.veg);
       const q = searchQuery.trim().toLowerCase();
       const searchOk =
         !q ||
         p.name.toLowerCase().includes(q) ||
         p.category.toLowerCase().includes(q) ||
+        targetCat.toLowerCase().includes(q) ||
         p.oneLine.toLowerCase().includes(q);
       return catOk && dietOk && searchOk;
     });
@@ -671,6 +607,7 @@ export default function App() {
       name: itemPayload.name,
       price: itemPayload.unitPrice,
       image: itemPayload.sceneImage,
+      fallbackImage: itemPayload.fallbackSceneImage || '/assets/scenes/chicken-tikka-roll.webp',
       key: Date.now(),
     });
     setTimeout(() => {
@@ -1296,8 +1233,12 @@ export default function App() {
             </div>
 
             <div className="no-scrollbar flex gap-2 overflow-x-auto pb-1">
-              {CATEGORIES.map((cat) => {
+              {HOME_CATEGORIES.map((cat) => {
                 const active = activeCategory === cat;
+                const catCount =
+                  cat === 'All'
+                    ? menuProducts.length
+                    : menuProducts.filter((p) => (p.homeCategory || p.category) === cat).length;
                 return (
                   <motion.button
                     key={cat}
@@ -1309,7 +1250,7 @@ export default function App() {
                         : 'bg-[var(--card)] text-[var(--ink)] soft-card-shadow hover:opacity-85'
                     }`}
                   >
-                    {lang === 'te' ? TELUGU_CATEGORIES[cat] || cat : cat}
+                    {lang === 'te' ? TELUGU_CATEGORIES[cat] || cat : `${cat} (${catCount})`}
                   </motion.button>
                 );
               })}
@@ -1359,6 +1300,13 @@ export default function App() {
                     >
                       <img
                         src={product.sceneImage}
+                        onError={(e) => {
+                          const fb = product.fallbackSceneImage;
+                          if (fb && !e.currentTarget.dataset.fbApplied) {
+                            e.currentTarget.dataset.fbApplied = '1';
+                            e.currentTarget.src = fb;
+                          }
+                        }}
                         alt={product.name}
                         loading="lazy"
                         className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
@@ -1747,6 +1695,13 @@ export default function App() {
             <div className="flex min-w-0 items-center gap-2.5">
               <img
                 src={addedToast.image}
+                onError={(e) => {
+                  const fb = addedToast.fallbackImage;
+                  if (fb && !e.currentTarget.dataset.fbApplied) {
+                    e.currentTarget.dataset.fbApplied = '1';
+                    e.currentTarget.src = fb;
+                  }
+                }}
                 alt=""
                 className="h-10 w-10 shrink-0 rounded-full object-cover ring-2 ring-emerald-400"
               />
@@ -1932,6 +1887,11 @@ export default function App() {
             initialTab={fullMenuInitialTab}
             onTabChange={(t) => setFullMenuInitialTab(t === 'custom' ? 'custom' : 'menu')}
             onAddToCart={(item) => handleAddToCart(item)}
+            onSelectProduct={(menuItem) => {
+              const matched = menuProducts.find((p) => p.id === menuItem.id) || menuItem;
+              setFullMenuOpen(false);
+              setSelectedProduct(matched);
+            }}
             onRequireSignIn={() => setSignInGateOpen(true)}
             onOrderCreated={() => refreshLiveStore()}
             onCelebrateOrder={({ order, waUrl }) => {

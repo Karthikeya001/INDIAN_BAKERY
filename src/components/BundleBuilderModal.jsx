@@ -729,6 +729,13 @@ export default function BundleBuilderModal({
                           <div className="flex min-w-0 flex-1 items-center gap-2.5">
                             <img
                               src={item.sceneImage}
+                              onError={(e) => {
+                                const fb = item.fallbackSceneImage;
+                                if (fb && !e.currentTarget.dataset.fbApplied) {
+                                  e.currentTarget.dataset.fbApplied = '1';
+                                  e.currentTarget.src = fb;
+                                }
+                              }}
                               alt={item.name}
                               className="h-10 w-10 shrink-0 rounded-[10px] object-cover"
                             />

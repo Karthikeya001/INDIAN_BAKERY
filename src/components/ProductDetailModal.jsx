@@ -38,7 +38,21 @@ export default function ProductDetailModal({
   const [rangeMenuOpen, setRangeMenuOpen] = useState(false);
   const [activeBarIdx, setActiveBarIdx] = useState(null);
   const [addedFlash, setAddedFlash] = useState(false);
+  const [imgStep, setImgStep] = useState(0);
   const scrollContainerRef = useRef(null);
+
+  const imageCandidates = useMemo(
+    () =>
+      [
+        product.cutoutImage,
+        product.sceneImage,
+        product.fallbackCutoutImage,
+        product.fallbackSceneImage,
+      ].filter((u, i, arr) => Boolean(u) && arr.indexOf(u) === i),
+    [product]
+  );
+  const activeImgSrc = imageCandidates[imgStep] || product.sceneImage;
+  const isShowingCutout = String(activeImgSrc || '').includes('/cutouts/');
 
   // Reset per-product selections cleanly when stepping Prev / Next
   useEffect(() => {
@@ -48,6 +62,7 @@ export default function ProductDetailModal({
     setActiveBarIdx(null);
     setAddedFlash(false);
     setRangeMenuOpen(false);
+    setImgStep(0);
     if (scrollContainerRef.current) {
       scrollContainerRef.current.scrollTop = 0;
     }
@@ -75,7 +90,7 @@ export default function ProductDetailModal({
   });
 
   const selectedSize = product.sizes[selectedSizeIdx] || product.sizes[0];
-  const liveTotal = Math.max(10, Math.round(Number(selectedSize?.price ?? product.price)));
+  const liveTotal = Math.max(1, Math.round(Number(selectedSize?.price ?? product.price)));
 
   const chartData = useMemo(() => {
     const values = chartRange === 'Week' ? product.weeklyOrders : product.monthlyOrders;
@@ -230,9 +245,16 @@ export default function ProductDetailModal({
               >
                 <motion.img
                   animate={prefersReduced ? {} : FLOAT_LOOP(5.5, 7)}
-                  src={product.cutoutImage}
+                  src={activeImgSrc}
+                  onError={() => {
+                    setImgStep((s) => (s + 1 < imageCandidates.length ? s + 1 : s));
+                  }}
                   alt={product.name}
-                  className="cutout-shadow h-full w-full object-contain"
+                  className={
+                    isShowingCutout
+                      ? 'cutout-shadow h-full w-full object-contain'
+                      : 'max-h-full max-w-full rounded-[24px] object-cover shadow-2xl ring-2 ring-white/20'
+                  }
                 />
               </motion.div>
             </AnimatePresence>
@@ -285,7 +307,7 @@ export default function ProductDetailModal({
               <div className="grid grid-cols-3 gap-2">
                 {product.sizes.map((sz, idx) => {
                   const selected = idx === selectedSizeIdx;
-                  const priceForSize = Math.max(10, Math.round(Number(sz?.price ?? product.price)));
+                  const priceForSize = Math.max(1, Math.round(Number(sz?.price ?? product.price)));
                   return (
                     <motion.button
                       key={sz.id}
